@@ -1115,6 +1115,7 @@ def build_terrain(VE):
             add_node('1GRASS_T_%s_%03d' % (mname.upper(), cnt), P3[used], N[used], uv, inv, mname)
             cnt += 1
     print('terrain points', len(P), 'tris', len(tri))
+    build_under_layer(P)
     return LU, P, Hh
 
 
@@ -1153,6 +1154,41 @@ def build_far():
     UV = np.c_[(tx - meta['x0']) / meta['nx'], (ty - meta['y0']) / meta['ny']]
     for k, (used, inv) in enumerate(chunk_by_xy(P, I, 20000.0)):
         add_node('FAR_TERRAIN_%02d' % k, P[used], N[used], UV[used], inv, 'far', cast_shadows=False)
+
+
+def build_under_layer(P):
+    """safety ground 0.8-2 m under the detailed terrain: any crack or missing triangle shows grass, never the sky"""
+    from scipy.ndimage import minimum_filter
+    step = 8.0
+    x0, x1, z0, z1 = P[:, 0].min(), P[:, 0].max(), P[:, 1].min(), P[:, 1].max()
+    xs = np.arange(x0, x1 + step, step); zs = np.arange(z0, z1 + step, step)
+    gx, gz = np.meshgrid(xs, zs)
+    near = near_dist(gx.ravel(), gz.ravel()).reshape(gx.shape) < 420
+    near = binary_dilation_(near, 2)
+    h = np.full(gx.shape, np.nan)
+    h[near] = TERRAIN_INTERP(gx[near], gz[near])
+    valid = ~np.isnan(h)
+    hf = np.where(valid, h, 1e9)
+    hmin = minimum_filter(hf, size=3, mode='nearest')            # below the lowest neighbour: never pokes through
+    hu = np.where(valid, np.minimum(hmin, h) - 0.8, np.nan)
+    nz, nx = gx.shape
+    idx = np.arange(nz * nx).reshape(nz, nx)
+    q = valid[:-1, :-1] & valid[1:, :-1] & valid[:-1, 1:] & valid[1:, 1:]
+    a = idx[:-1, :-1][q]; b = idx[:-1, 1:][q]; c = idx[1:, 1:][q]; d = idx[1:, :-1][q]
+    I = np.c_[a, b, c, a, c, d].reshape(-1)
+    Pu = np.c_[gx.ravel(), np.nan_to_num(hu.ravel()), gz.ravel()]
+    I = orient_up(Pu, I)
+    k = 0
+    for used, inv in chunk_by_xy(Pu, I, 300.0):
+        add_node('GRASS_UNDER_%03d' % k, Pu[used], np.tile([0, 1.0, 0], (len(used), 1)), np.c_[Pu[used, 0] / 14, Pu[used, 2] / 14], inv, 'grass_dk',
+                 cast_shadows=False)
+        k += 1
+    print('under layer: %d quads' % q.sum())
+
+
+def binary_dilation_(m, it):
+    from scipy.ndimage import binary_dilation
+    return binary_dilation(m, iterations=it)
 
 
 # ============================================================== trees
@@ -2095,7 +2131,7 @@ def build_guardrails():
 
 # ============================================================== side roads (junctions)
 def build_side_roads():
-    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB()}; cnt = 0
+    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB()}; cnt = 0; SK = MB()
     course_ways = set(names0[s][2] for s in SEG)
     for wid, w in WAYS.items():
         t = w['tags']
@@ -2153,11 +2189,23 @@ def build_side_roads():
                          else 'road_edge' if wdt >= 2.5 or rb_way else 'road_side')
                 mb = MBS[mname]
                 mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
+                for e_, sd_ in ((l_, 1), (r_, -1)):          # skirt down to the ground on both edges (no see-through gap)
+                    top = np.c_[e_[:, 0], y, e_[:, 1]]
+                    bot = np.c_[e_[:, 0] + lf[seg, 0] * sd_ * 0.35, y - 0.7, e_[:, 1] + lf[seg, 1] * sd_ * 0.35]
+                    Ps = np.r_[top, bot]; Is = []
+                    for j in range(n - 1): Is += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
+                    out = np.c_[lf[seg, 0] * sd_, np.full(n, 0.4), lf[seg, 1] * sd_]
+                    Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
+                    SK.add(Ps, np.r_[out, out], np.c_[np.r_[sl_[seg], sl_[seg]] / 6, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
                 if mb.nv > 50000:
                     NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
             k = e + 1
     for mname, mb in MBS.items():
         if mb.nv: NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1
+    if SK.nv:
+        Pk = np.concatenate(SK.p); Ik = np.concatenate(SK.i).astype(np.int64); Nk = np.concatenate(SK.n); Uk = np.concatenate(SK.uv)
+        for k, (used, inv) in enumerate(chunk_by_xy(Pk, Ik, 300.0)):
+            add_node('SIDE_SKIRT_%03d' % k, Pk[used], Nk[used], Uk[used], inv, 'grass_dk', cast_shadows=False)
 
 
 # ============================================================== stage furniture
