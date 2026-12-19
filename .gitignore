@@ -26,3 +26,4 @@ third_party_mods/
 *.rar
 *.7z
 installer/app.ico
+arduino/
