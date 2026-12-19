@@ -1,0 +1,31 @@
+{
+  "id": "san_martino_di_castrozza_2",
+  "name": "San Martino di Castrozza",
+  "banner": "SAN MARTINO DI CASTROZZA",
+  "subtitle": "SS50",
+  "description": "San Martino di Castrozza - SS50. Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.",
+  "city": "San Martino di Castrozza (TN)",
+  "country": "Italy",
+  "year": 2026,
+  "tags": [
+    "A2B",
+    "point to point",
+    "Italy",
+    "tarmac"
+  ],
+  "finish": [
+    46.29621738689048,
+    11.78212881088257
+  ],
+  "margin_m": 1500,
+  "waypoints": [
+    [
+      46.266461434516465,
+      11.804476976394653
+    ]
+  ],
+  "start": [
+    46.266461434516465,
+    11.804476976394653
+  ]
+}

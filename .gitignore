@@ -1,0 +1,21 @@
+# downloaded / generated data (re-created by the tools)
+data/
+build/
+export/
+# third-party code studied for ideas (see README)
+third_party/
+# user-supplied car mod (not ours, not redistributable)
+gra_renault_clio_ii_a7/
+__pycache__/
+*.pyc
+tools/acd.py
+tools/convert_clio.py
+tools/build_car.py
+tools/fetch_dem.py
+tools/fetch_far.py
+tools/profile.py
+tools/route.py
+tools/route2.py
+tools/osm_parse.py
+tools/preview.py
+tools/kn5_to_obj.py

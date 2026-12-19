@@ -1,0 +1,31 @@
+{
+  "id": "demo_cevo",
+  "name": "Demo - Cevo",
+  "banner": "DEMO - CEVO",
+  "subtitle": "SP84 Valle Camonica",
+  "description": "Salita Demo - Cevo (SP84, Valle Camonica). Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.",
+  "city": "Berzo Demo (BS)",
+  "country": "Italy",
+  "year": 2026,
+  "tags": [
+    "A2B",
+    "point to point",
+    "Italy",
+    "tarmac"
+  ],
+  "finish": [
+    46.08133795529265,
+    10.366083955779015
+  ],
+  "margin_m": 1500,
+  "waypoints": [
+    [
+      46.08942977582488,
+      10.339528314613567
+    ]
+  ],
+  "start": [
+    46.08942977582488,
+    10.339528314613567
+  ]
+}

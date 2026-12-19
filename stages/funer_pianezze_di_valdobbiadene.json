@@ -1,0 +1,31 @@
+{
+  "id": "funer_pianezze_di_valdobbiadene",
+  "name": "Funer - Pianezze di Valdobbiadene",
+  "banner": "FUNER - PIANEZZE DI VALDOBBIADENE",
+  "subtitle": "Strada San Francesco",
+  "description": "Funer - Pianezze di Valdobbiadene - Strada San Francesco. Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.",
+  "city": "Valdobbiadene (TV)",
+  "country": "Italy",
+  "year": 2026,
+  "tags": [
+    "A2B",
+    "point to point",
+    "Italy",
+    "tarmac"
+  ],
+  "finish": [
+    45.924473860290064,
+    12.01609790325165
+  ],
+  "margin_m": 1500,
+  "waypoints": [
+    [
+      45.90271669207877,
+      11.997005939483644
+    ]
+  ],
+  "start": [
+    45.90271669207877,
+    11.997005939483644
+  ]
+}

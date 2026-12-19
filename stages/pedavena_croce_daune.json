@@ -1,0 +1,16 @@
+{
+  "id": "pedavena_croce_daune",
+  "name": "Pedavena - Croce d'Aune",
+  "banner": "PEDAVENA - CROCE D'AUNE",
+  "subtitle": "Cronoscalata - percorso storico",
+  "description": "Cronoscalata storica Pedavena - Passo Croce d'Aune (BL), CIVM: 7,785 km, dislivello 608 m, pendenza media 7,8%. Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.",
+  "city": "Pedavena (BL)",
+  "country": "Italy",
+  "year": 2021,
+  "tags": ["A2B", "hillclimb", "cronoscalata", "Italy", "tarmac"],
+  "waypoints": [[46.0396, 11.8804], [46.0505, 11.8715]],
+  "finish": [46.0618045, 11.8300803],
+  "beyond": [46.0626, 11.8262],
+  "length": 7785,
+  "margin_m": 1800
+}

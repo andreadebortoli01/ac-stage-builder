@@ -1,0 +1,49 @@
+{
+  "id": "mostaccin",
+  "name": "PS Mostaccin",
+  "banner": "PS MOSTACCIN",
+  "subtitle": "Rotonda di Maser - Forcella - bivio Via La Valle",
+  "description": "Prova speciale Mostaccin (Rally della Marca, TV): dalla rotonda di Maser sulla SP1, salita alla Forcella Mostaccin, discesa con tornanti fino al bivio con Via La Valle. Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.",
+  "city": "Maser (TV)",
+  "country": "Italy",
+  "year": 2025,
+  "tags": [
+    "A2B",
+    "rally",
+    "point to point",
+    "Italy",
+    "tarmac"
+  ],
+  "approach": [
+    45.8075,
+    11.9768
+  ],
+  "waypoints": [
+    [
+      45.8094546,
+      11.9751403
+    ],
+    [
+      45.82394,
+      11.96083
+    ]
+  ],
+  "start": [
+    45.8098584,
+    11.9749059
+  ],
+  "start_offset": 12,
+  "finish": [
+    45.8282838,
+    11.9399975
+  ],
+  "beyond": [
+    45.8262,
+    11.9368
+  ],
+  "widths": {
+    "SP1": 5.9,
+    "SP150": 6.0
+  },
+  "pads": "mostaccin_pads.json"
+}

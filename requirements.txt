@@ -1,0 +1,8 @@
+numpy
+scipy
+pillow
+requests
+matplotlib
+pyproj
+tifffile
+imagecodecs
