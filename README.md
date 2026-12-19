@@ -35,6 +35,11 @@ A stage is a JSON file in `stages/`: `name`, `waypoints` (the first one is the s
 `pads` (flat areas such as car parks), `extra_roads` (lists of points routed on OSM and built as drivable streets
 with terrain, houses and trees around them, outside the timed course).
 
+Ice circuits: a config with `"type": "ice"`, a `center` on a flat area (e.g. a frozen lake), `axis_deg` and `plaza`
+(length, width in metres) builds a closed drift loop on cleared ice between snowbanks, with snowy terrain, conifers,
+the nearby village and winter mountains (`tools/build_ice.py`; example `stages/livigno_ice.json`). Grip is set with
+`friction_ice` and `friction_snow`.
+
 ## Tools
 
 | file | purpose |

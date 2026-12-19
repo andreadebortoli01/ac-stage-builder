@@ -4,7 +4,8 @@ import sys, os, json, shutil, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from paths import WORK as ROOT, py_cmd, ac_tracks, find_ac
 
-cfg = sys.argv[1]; sid = json.load(open(cfg, encoding='utf8'))['id']
+cfg = sys.argv[1]; CFG = json.load(open(cfg, encoding='utf8')); sid = CFG['id']
+BUILDER = 'build_ice.py' if CFG.get('type') == 'ice' else 'build_track.py'      # ice plaza circuit or A-to-B stage
 AC = ac_tracks()
 if not AC:
     raise SystemExit('Assetto Corsa folder not found: set it in the app (Cartella Assetto Corsa)')
@@ -19,7 +20,7 @@ if not os.path.exists(os.path.join(ROOT, 'data', 'tree_atlas.png')):
 print('@@FASE dati', flush=True)
 subprocess.check_call(py_cmd('stage_data.py', cfg))
 print('@@FASE costruzione', flush=True)
-subprocess.check_call(py_cmd('build_track.py', cfg))
+subprocess.check_call(py_cmd(BUILDER, cfg))
 print('@@FASE controllo', flush=True)
 subprocess.call(py_cmd('validate_ai.py', sid, '--fix'))
 subprocess.call(py_cmd('check_stage.py', sid))

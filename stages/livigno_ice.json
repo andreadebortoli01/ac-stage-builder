@@ -1,0 +1,20 @@
+{
+  "id": "livigno_ice",
+  "type": "ice",
+  "name": "Livigno Ice",
+  "banner": "LIVIGNO ICE",
+  "subtitle": "Lago di Livigno ghiacciato",
+  "description": "Piazzale di ghiaccio sul Lago di Livigno (1795 m): anello chiuso tra muri di neve, neve battuta.",
+  "city": "Livigno (SO)",
+  "country": "Italy",
+  "year": 2026,
+  "tags": ["circuit", "ice", "snow", "drift", "Italy"],
+  "center": [46.5645, 10.1596],
+  "axis_deg": 67,
+  "plaza": [560, 300],
+  "friction_ice": 0.5,
+  "friction_snow": 0.4,
+  "waypoints": [[46.5645, 10.1596]],
+  "finish": [46.5645, 10.1596],
+  "margin_m": 1800
+}
