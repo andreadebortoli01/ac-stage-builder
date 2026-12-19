@@ -25,3 +25,4 @@ third_party_mods/
 # third-party mod archives
 *.rar
 *.7z
+installer/app.ico

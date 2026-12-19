@@ -6,7 +6,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 import kn5
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 
 
 def load_phys(path):

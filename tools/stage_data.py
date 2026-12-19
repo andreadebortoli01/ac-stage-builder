@@ -6,7 +6,7 @@ import numpy as np, requests
 import xml.etree.ElementTree as ET
 from PIL import Image
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 UA = {'User-Agent': 'ac-track-builder/1.0'}
 
 

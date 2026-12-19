@@ -2,7 +2,8 @@
 import json, numpy as np, os
 from PIL import Image
 from scipy.ndimage import label, binary_dilation, find_objects
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 SRC = [('imola__trees_new2', 'mixed'), ('ks_red_bull_ring__trees4', 'forest'), ('mugello__trees_new', 'forest')]
 sprites = []
 for name, group in SRC:

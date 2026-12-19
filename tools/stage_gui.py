@@ -4,7 +4,8 @@ import os, sys, json, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run
+first_run()
 STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
 JOBS = {}
@@ -60,6 +61,7 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   <label>Tratto</label><input type="text" id="sub" placeholder="es. SP473 Via Croce d'Aune">
   <label>Lunghezza ufficiale in metri (facoltativa: la partenza viene ricalcolata a ritroso dall'arrivo)</label><input type="number" id="len" placeholder="es. 7785">
   <label>Prove gi&agrave; create (per modificarle)</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash;</option></select>
+  <label>Cartella Assetto Corsa</label><div style="display:flex;gap:6px"><input type="text" id="acdir" style="flex:1" placeholder="...\steamapps\common\assettocorsa"><button type="button" onclick="saveAc()">Salva</button></div><div id="acst" style="font-size:12px;margin-top:3px"></div>
  </div>
  <div class="card"><h2><span class="num">3</span>Crea</h2>
   <button class="big" id="go" onclick="build()">&#9873; Crea pista e installa in AC</button>
@@ -182,6 +184,11 @@ async function loadStage(id){ if(!id) return; const c=await (await fetch('/api/s
   document.getElementById('name').value=c.name; document.getElementById('city').value=c.city||''; document.getElementById('sub').value=c.subtitle||'';
   document.getElementById('len').value=c.start?'':(c.length||''); touched={name:true,city:true,sub:true};
   redraw(); map.fitBounds(L.latLngBounds(pts),{padding:[60,60]}); }
+async function loadAc(){ const r=await (await fetch('/api/config')).json(); document.getElementById('acdir').value=r.ac_root||'';
+ const st=document.getElementById('acst'); st.textContent=r.ac_root?'Trovata: le prove vengono installate qui':'Non trovata: scrivi il percorso della cartella di Assetto Corsa'; st.style.color=r.ac_root?'#7c7':'#f66'; }
+async function saveAc(){ const r=await (await fetch('/api/config',{method:'POST',body:JSON.stringify({ac_root:document.getElementById('acdir').value})})).json();
+ if(r.error){ const st=document.getElementById('acst'); st.textContent=r.error; st.style.color='#f66'; } else loadAc(); }
+loadAc();
 loadList();
 (async()=>{ const r=await (await fetch('/api/jobs')).json(); if(r.length){ job=r[0]; attach(job.replace(/_\d+$/,'')); } })();
 </script></body></html>'''
@@ -197,7 +204,7 @@ def slug(s):
 def run_job(jid, cfg_path):
     logp = os.path.join(LOGS, jid + '.txt')
     with open(logp, 'w', encoding='utf8') as lf:
-        p = subprocess.Popen([sys.executable, os.path.join(ROOT, 'tools', 'make_stage.py'), cfg_path], stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
+        p = subprocess.Popen(py_cmd('make_stage.py', cfg_path), stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
                              env=dict(os.environ, PYTHONUNBUFFERED='1'))
         JOBS[jid]['proc'] = p
         p.wait()
@@ -216,7 +223,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == '/':
             return self.send(200, HTML, 'text/html; charset=utf-8')
         if u.path == '/logo.svg':
-            return self.send(200, open(os.path.join(ROOT, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
+            return self.send(200, open(os.path.join(APP, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
+        if u.path == '/api/config':
+            return self.send(200, json.dumps({'ac_root': find_ac()}))
         if u.path == '/api/route':
             r = requests.get('https://router.project-osrm.org/route/v1/driving/' + q['c'][0], params={'overview': 'full', 'geometries': 'geojson'},
                              headers={'User-Agent': 'ac-track-builder/1.0'}, timeout=60)
@@ -300,6 +309,13 @@ class H(BaseHTTPRequestHandler):
         self.send(404, '{}')
 
     def do_POST(self):
+        if self.path == '/api/config':
+            d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            r_ = os.path.normpath((d.get('ac_root') or '').strip().strip('"'))
+            if not os.path.isdir(os.path.join(r_, 'content', 'tracks')):
+                return self.send(200, json.dumps({'error': 'In questa cartella non c\'\u00e8 content\\tracks: scegli la cartella assettocorsa'}))
+            save_config(ac_root=r_)
+            return self.send(200, '{}')
         if self.path == '/api/elev':
             pts = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             h = []
@@ -344,8 +360,15 @@ class H(BaseHTTPRequestHandler):
         self.send(200, json.dumps({'id': jid, 'name': d['name'], 'stage': sid}))
 
 
-if __name__ == '__main__':
-    srv = ThreadingHTTPServer(('127.0.0.1', 8765), H)
+def main():
+    try:
+        srv = ThreadingHTTPServer(('127.0.0.1', 8765), H)
+    except OSError:      # already running: just open the page
+        webbrowser.open('http://127.0.0.1:8765'); return
     print('Creatore PS: http://127.0.0.1:8765  (chiudi questa finestra per fermarlo)')
     threading.Timer(1.0, lambda: webbrowser.open('http://127.0.0.1:8765')).start()
     srv.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

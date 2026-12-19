@@ -3,7 +3,7 @@ never redistribute), then run tools/tree_atlas.py to pack data/tree_atlas.png us
 import os, io, sys, glob
 from PIL import Image
 sys.path.insert(0, os.path.dirname(__file__)); import kn5
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 AC = os.environ.get('AC_ROOT', 'C:/Program Files (x86)/Steam/steamapps/common/assettocorsa') + '/content/tracks/'
 OUT = os.path.join(ROOT, 'data', 'kunos_trees'); os.makedirs(OUT, exist_ok=True)
 WANT = {'imola': 'trees_new2.dds', 'ks_red_bull_ring': 'trees4.dds', 'mugello': 'trees_new.dds'}

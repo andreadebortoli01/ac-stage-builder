@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
 sys.path.insert(0, os.path.dirname(__file__))
 import kn5, dds, pacenotes, struct, io
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 _cfgp = next((a for a in sys.argv[1:] if a.endswith('.json')), os.environ.get('STAGE', os.path.join(ROOT, 'stages', 'mostaccin.json')))
 CFG = json.load(open(_cfgp, encoding='utf8'))
 TRACK_ID = CFG['id']

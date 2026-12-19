@@ -2,7 +2,7 @@
 usage: python tools/check_stage.py <id>   -> build/tracks/<id>_report.txt + <id>_profile.png"""
 import sys, os, numpy as np
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 sid = sys.argv[1]
 d = np.load(os.path.join(ROOT, 'build', 'tracks', sid + '_centerline.npz'))
 S, H, Hd, K = d['S'], d['H'], d['H_dtm'], d['KAPPA']; i0, i1 = int(d['I_START']), int(d['I_FINISH'])
