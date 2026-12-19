@@ -151,7 +151,7 @@ P0 = np.array([node_xz(n) for n in path])
 names0 = [WNAME[(a, b)] for a, b in zip(path, path[1:])]
 s0 = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P0, axis=0), axis=1))])
 fin_node = nearest_node(*FINISH)
-S_FINISH = float(s0[path.index(fin_node)])
+S_FINISH = float(s0[len(path) - 1 - path[::-1].index(fin_node)])     # last pass over the finish node
 if CFG.get('start'):
     S_START = float(s0[path.index(nearest_node(*CFG['start']))]) + CFG.get('start_offset', 0)
 else:
@@ -191,6 +191,38 @@ s_orig = np.interp(sl, d, ss)
 i0 = int(np.searchsorted(s_orig, S_A)); i1 = int(np.searchsorted(s_orig, S_B))
 CX, CZ, SEG, s_orig = CX[i0:i1], CZ[i0:i1], SEG[i0:i1], s_orig[i0:i1]
 NS = len(CX)
+def fit_circle(pts):
+    """least-squares circle (works on a partial arc, unlike the mean of the nodes)"""
+    x, z = pts[:, 0], pts[:, 1]
+    A = np.c_[x, z, np.ones(len(x))]; bb = -(x * x + z * z)
+    D, E, F = np.linalg.lstsq(A, bb, rcond=None)[0]
+    c = np.array([-D / 2, -E / 2]); r = float(np.sqrt(max(c @ c - F, 1.0)))
+    if not (4 < r < 60): c = pts.mean(0); r = float(np.median(np.linalg.norm(pts - c, axis=1)))
+    return c, r
+
+
+# snap the course onto the rings of the roundabouts it passes through (smoothing cut across them)
+def _osm_rings():
+    groups = []
+    for w in WAYS.values():
+        if w['tags'].get('junction') not in ('roundabout', 'circular'): continue
+        ns = set(n for n in w['nodes'] if n in NODES)
+        hit = [g_ for g_ in groups if g_ & ns]
+        for g_ in hit: groups.remove(g_); ns |= g_
+        groups.append(ns)
+    out = []
+    for g_ in groups:
+        pts = np.array([node_xz(n) for n in g_])
+        if len(pts) >= 4:
+            out.append(fit_circle(pts))
+    return out
+for c_, r_ in _osm_rings():
+    d_ = np.hypot(CX - c_[0], CZ - c_[1])
+    if d_.min() > r_ + 8: continue
+    w_ = np.clip((r_ + 9.0 - d_) / 5.0, 0, 1); w_ = gaussian_filter1d(w_, 2)
+    ux, uz = (CX - c_[0]) / np.maximum(d_, 1e-6), (CZ - c_[1]) / np.maximum(d_, 1e-6)
+    CX = CX + w_ * (c_[0] + ux * r_ - CX); CZ = CZ + w_ * (c_[1] + uz * r_ - CZ)
+    print('course snapped onto a roundabout ring (r = %.1f m)' % r_)
 S = np.r_[0, np.cumsum(np.hypot(np.diff(CX), np.diff(CZ)))]
 I_FINISH = int(np.argmin(np.abs(s_orig - S_FINISH))); I_START = int(np.argmin(np.abs(s_orig - S_START)))
 STAGE_LEN = float(S[I_FINISH] - S[I_START])
@@ -315,10 +347,10 @@ def _find_roundabouts():
     for g_ in groups:
         pts = np.array([node_xz(n) for n in g_])
         if len(pts) < 4: continue
-        c = pts.mean(0); r = np.linalg.norm(pts - c, axis=1)
+        c, r = fit_circle(pts)
         dd, ii = road_dist([c[0]], [c[1]])
-        if dd[0] > r.mean() + 40: continue
-        ROUNDABOUTS.append({'c': c, 'r': float(np.median(r)), 'h': float(H[ii[0]] + road_y(HW[ii[0]], HW[ii[0]]) - 0.02),
+        if dd[0] > r + 40: continue
+        ROUNDABOUTS.append({'c': c, 'r': r, 'h': float(H[ii[0]] + road_y(HW[ii[0]], HW[ii[0]]) - 0.02),
                             'bridge': any(WAYS[w_]['tags'].get('bridge') not in (None, 'no') for w_ in [k_ for k_, w2 in WAYS.items() if w2['tags'].get('junction') in ('roundabout', 'circular') and set(w2['nodes']) & g_])})
     print('roundabouts near the course', len(ROUNDABOUTS))
 _find_roundabouts()
@@ -928,6 +960,12 @@ def build_terrain(VE):
     near_r = (dd < HW[ii] + VERGE + 3.0) & (K != 1)
     cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii], 1.5, 0.25)
     Hh = np.where(near_r, np.minimum(Hh, cap), Hh)
+    for rb in ROUNDABOUTS:
+        dr_ = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
+        m_ = (dr_ < rb['r'] + 4.5) & (K != 1)
+        if m_.any():
+            rh_ = roundabout_h(P[m_, 0], P[m_, 1])[1]
+            Hh[m_] = np.minimum(Hh[m_], np.where(rh_ == 0, Hh[m_], rh_ - 0.25))
     if PADS:   # flatten the ground under / around the pads
         inp = in_pads(P[:, 0], P[:, 1], buf=2.0) & (K != 1)
         Hh[inp] = pad_height(P[inp, 0], P[inp, 1]) - 0.08
@@ -1233,6 +1271,19 @@ def build_pads():
 
 def build_roundabout_islands():
     for k_, rb in enumerate(ROUNDABOUTS):
+        # full ring carriageway (7 m), at the course elevation, 2 cm under the course where they overlap
+        nr = 72; ar = np.linspace(0, 2 * np.pi, nr + 1)
+        rows = []
+        for rr in (rb['r'] + 3.5, rb['r'], max(rb['r'] - 3.5, 0.5)):
+            pts = np.c_[rb['c'][0] + np.cos(ar) * rr, rb['c'][1] + np.sin(ar) * rr]
+            hh = roundabout_h(pts[:, 0], pts[:, 1])[1]
+            dd_, ii_ = road_dist(pts[:, 0], pts[:, 1])
+            hh = np.where(hh == 0, H[ii_] + road_y(HW[ii_], HW[ii_]), hh) - 0.02
+            rows.append(np.c_[pts[:, 0], hh, pts[:, 1]])
+        Pr_ = np.stack(rows, 1)                    # (nr+1) x 3 x 3
+        I = orient_up(Pr_.reshape(-1, 3), strip_tris(nr + 1, 3))
+        P_ = Pr_.reshape(-1, 3)
+        add_node('1ROAD_RING_%d' % k_, P_, vnormals(P_, I), np.c_[P_[:, 0] / 5, P_[:, 2] / 5], I, 'road_apex')
         r_in = rb['r'] - 3.6
         if r_in < 1.5: continue
         n = 48; a = np.linspace(0, 2 * np.pi, n, endpoint=False)
@@ -1258,7 +1309,11 @@ def build_roundabout_islands():
 
 def build_bridges():
     if not BRIDGE.any(): return
-    idx = np.where(BRIDGE_D)[0]
+    near_ring = np.zeros(NS, bool)
+    for rb in ROUNDABOUTS:        # no parapets inside a roundabout: they would cut the ring
+        near_ring |= np.hypot(CX - rb['c'][0], CZ - rb['c'][1]) < rb['r'] + 8
+    idx = np.where(BRIDGE_D & ~near_ring)[0]
+    if not len(idx): return
     runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
     vis = MB(); phys = MB(); nb = 0
     for r in runs:
@@ -1748,6 +1803,7 @@ def build_side_roads():
         q = np.c_[np.interp(sl_, L, pts[:, 0]), np.interp(sl_, L, pts[:, 1])]
         dd, ii = road_dist(q[:, 0], q[:, 1])
         rb_way = t.get('junction') in ('roundabout', 'circular')
+        if rb_way and ROUNDABOUTS: continue        # rings near the course are built whole in build_roundabout_islands
         wdt = 3.5 if rb_way else {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5,
                                   'living_street': 2.3, 'service': 2.0, 'track': 1.7}.get(t['highway'], 2.3)
         ok = (dd > HW[ii] + VERGE * 0.3) & (dd < 220)
@@ -1901,7 +1957,9 @@ _EXT_SURFACE_TYPE_MODIFIER=REGULAR
 ''')
     W_(os.path.join(D, 'lighting.ini'), '[LIGHTING]\nSUN_PITCH_ANGLE=40\nSUN_HEADING_ANGLE=-30\n')
     write_ai_and_notes(W_)
-    W_(os.path.join(OUT, 'ATTRIBUTION.txt'), '''Data and sources
+    W_(os.path.join(OUT, 'ATTRIBUTION.txt'), '''Track generated with AC Stage Builder - (c) Andrea De Bortoli - https://github.com/andreadebortoli01
+
+Data and sources
 - Roads, buildings, land use: (c) OpenStreetMap contributors, ODbL - https://www.openstreetmap.org/copyright
 - Elevation: TINITALY/01 DEM 10 m, INGV (CC BY 4.0) - https://tinitaly.pi.ingv.it
 - Horizon relief: EU-DEM v1.1 (Copernicus) via OpenTopoData
@@ -1982,7 +2040,7 @@ IS_FIXED=0
     ui = {'name': CFG['name'], 'description': CFG.get('description', ''), 'tags': CFG.get('tags', ['A2B']),
           'geotags': ['%.5f' % la0, '%.5f' % lo0], 'country': CFG.get('country', 'Italy'), 'city': CFG.get('city', ''),
           'length': '%d' % round(S[I_FINISH] - S[I_START]), 'width': '%.1f' % float(np.median(W)), 'pitboxes': '4',
-          'run': 'A2B', 'author': 'AC stage builder', 'version': '1.0', 'year': CFG.get('year', 2025)}
+          'run': 'A2B', 'author': 'Andrea De Bortoli', 'url': 'https://github.com/andreadebortoli01/ac-stage-builder', 'version': '1.0', 'year': CFG.get('year', 2025)}
     json.dump(ui, open(os.path.join(U, 'ui_track.json'), 'w', encoding='utf8'), indent=2, ensure_ascii=False)
 
 

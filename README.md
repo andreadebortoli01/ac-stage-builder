@@ -1,5 +1,7 @@
 # AC Stage Builder
 
+© 2026 Andrea De Bortoli — [github.com/andreadebortoli01](https://github.com/andreadebortoli01)
+
 Builds **Assetto Corsa** rally stages and hill climbs from real Italian roads. Pick start and finish on a map: the tool
 downloads the data, builds the track and installs it into AC.
 
@@ -51,3 +53,7 @@ A stage is a JSON file in `stages/`: `name`, `waypoints` (the first one is the s
   [AssettoMapper](https://github.com/draulpozas/assettomapper)
 - No Kunos content is included. Tree textures are extracted from your own AC install and must not be redistributed,
   so tracks built with them are for personal use only.
+
+## Copyright
+
+© 2026 Andrea De Bortoli ([@andreadebortoli01](https://github.com/andreadebortoli01)). All rights reserved.

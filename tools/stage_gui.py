@@ -44,7 +44,7 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  .leaflet-container{background:#1b1f25}
 </style></head><body>
 <div id="side">
- <header><h1>Creatore <b>PS</b> &rarr; Assetto Corsa</h1><div>Strade reali da OpenStreetMap, quote TINITALY, installazione automatica</div></header>
+ <header><h1>Creatore <b>PS</b> &rarr; Assetto Corsa</h1><div>Strade reali da OpenStreetMap, quote TINITALY, installazione automatica</div><div style="margin-top:4px">&copy; Andrea De Bortoli &middot; <a style="color:#f5b400" href="https://github.com/andreadebortoli01" target="_blank">github.com/andreadebortoli01</a></div></header>
  <div class="card"><h2><span class="num">1</span>Percorso</h2>
   <div class="hint"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>
   Trascina i punti per correggerli, clic destro per toglierli.</div>
