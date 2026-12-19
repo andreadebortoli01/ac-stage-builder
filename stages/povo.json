@@ -2,11 +2,11 @@
   "id": "povo",
   "name": "Trento - Povo",
   "banner": "TRENTO - POVO",
-  "subtitle": "Ponte Lodovico - Universita - Via alla Cascata",
+  "subtitle": "Ponte Lodovico - Povo",
   "city": "Trento (TN)",
   "country": "Italy",
   "year": 2026,
-  "description": "Climb from Trento (Via Venezia, Ponte Lodovico roundabout) to Povo, past the university (Via Sommarive) to Via alla Cascata.",
+  "description": "Climb from Trento (Via Venezia, Ponte Lodovico roundabout) to Povo.",
   "tags": [
     "A2B",
     "point to point",
@@ -17,10 +17,6 @@
     [
       46.06963378697435,
       11.1284722679358
-    ],
-    [
-      46.0668527,
-      11.1497924
     ]
   ],
   "start": [
@@ -28,8 +24,8 @@
     11.1284722679358
   ],
   "finish": [
-    46.0727264,
-    11.1530634
+    46.06397950915301,
+    11.151081028669566
   ],
   "margin_m": 1500
 }

@@ -19,3 +19,5 @@ tools/route2.py
 tools/osm_parse.py
 tools/preview.py
 tools/kn5_to_obj.py
+tools/convert_punto.py
+third_party_mods/

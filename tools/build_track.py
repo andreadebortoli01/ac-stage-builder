@@ -356,6 +356,12 @@ def _find_roundabouts():
 _find_roundabouts()
 
 
+def ring_zone(margin=3.5):
+    m = np.zeros(NS, bool)
+    for rb in ROUNDABOUTS: m |= np.hypot(CX - rb['c'][0], CZ - rb['c'][1]) < rb['r'] + margin
+    return m
+
+
 def roundabout_h(X, Z):
     """(mask, height) for points belonging to a roundabout area"""
     X = np.atleast_1d(X); Z = np.atleast_1d(Z); m = np.zeros(len(X), bool); h = np.zeros(len(X))
@@ -779,8 +785,11 @@ def build_road():
     seg = np.arange(len(Iall)) // (2 * (ncs - 1))
     apex = FOLDED[seg] | FOLDED[np.minimum(seg + 1, NS - 1)]
     mats_ = np.where(apex, 'road_apex', np.where(centre[seg], 'road_centre', 'road_edge'))
+    RZ = ring_zone(3.0)
+    inring = RZ[seg] & RZ[np.minimum(seg + 1, NS - 1)]
+    mats_ = np.where(inring, 'skip', mats_)
     cnt = 0
-    for mname in ('road_centre', 'road_edge', 'road_apex'):
+    for mname in ('road_centre', 'road_edge', 'road_apex'):   # 'skip' (inside rings) is not built
         selm = mats_ == mname
         if not selm.any(): continue
         segs = seg[selm]; tris = Iall[selm]
@@ -802,6 +811,9 @@ def build_road():
             dy = road_y(HW, HW) - np.array([0.0, 0.03, 0.10])[j]
             rows.append(unfold(np.c_[CX + LEFT[:, 0] * oc, H + dy, CZ + LEFT[:, 1] * oc], T))
         Pv = np.stack(rows, 1)
+        RZv = ring_zone(5.0)
+        if RZv.any():   # inside a roundabout the verge is collapsed onto the road edge (hidden under the ring)
+            Pv[RZv, 0] = Pv[RZv, 0] - np.array([0, 0.5, 0]); Pv[RZv, 1] = Pv[RZv, 0]; Pv[RZv, 2] = Pv[RZv, 0]
         VE[side] = Pv[:, -1]
         # skirt hanging below the verge edge: hides any crack between road and terrain (non-physical)
         top = Pv[:, -1]; bot = top - np.array([0, 1.8, 0])
@@ -914,6 +926,11 @@ def build_terrain(VE):
     gx, gz = np.meshgrid(xs, zs); P = np.c_[gx.ravel(), gz.ravel()]
     dd, _ = road_dist(P[:, 0], P[:, 1]); P = P[(dd < 300) & (dd > 50)]
     pts.append(P); hs.append(np.full(len(P), np.nan)); kind.append(np.full(len(P), 3))
+    for rb in ROUNDABOUTS:      # dense rings of ground points around each roundabout (no big triangles over the ring)
+        for rr in (rb['r'] - 4.6, rb['r'] + 4.2, rb['r'] + 6.0, rb['r'] + 9.0):
+            if rr < 1: continue
+            a_ = np.linspace(0, 2 * np.pi, max(16, int(2 * np.pi * rr / 1.5)), endpoint=False)
+            pts.append(np.c_[rb['c'][0] + np.cos(a_) * rr, rb['c'][1] + np.sin(a_) * rr]); hs.append(np.full(len(a_), np.nan)); kind.append(np.full(len(a_), 4))
     P = np.concatenate(pts); Hh = np.concatenate(hs); K = np.concatenate(kind)
     if BRIDGE_D.any():   # no verge-edge / corridor points along bridges: the valley stays under the deck
         dd_b, ii_b = road_dist(P[:, 0], P[:, 1])
@@ -966,6 +983,10 @@ def build_terrain(VE):
         if m_.any():
             rh_ = roundabout_h(P[m_, 0], P[m_, 1])[1]
             Hh[m_] = np.minimum(Hh[m_], np.where(rh_ == 0, Hh[m_], rh_ - 0.25))
+            m2 = (dr_ >= rb['r'] + 4.5) & (dr_ < rb['r'] + 10) & (K != 1)
+            if m2.any():
+                dd2, ii2 = road_dist(P[m2, 0], P[m2, 1])
+                Hh[m2] = np.minimum(Hh[m2], H[ii2] + road_y(HW[ii2], HW[ii2]) - 0.25 + (dr_[m2] - rb['r'] - 4.5) * 0.15)
     if PADS:   # flatten the ground under / around the pads
         inp = in_pads(P[:, 0], P[:, 1], buf=2.0) & (K != 1)
         Hh[inp] = pad_height(P[inp, 0], P[inp, 1]) - 0.08
@@ -981,6 +1002,11 @@ def build_terrain(VE):
     inside = _in_band(c)
     for a_, b_ in ((0, 1), (1, 2), (2, 0)):
         inside |= _in_band((tp2[:, a_] + tp2[:, b_]) / 2)
+    for rb in ROUNDABOUTS:
+        inside &= np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > rb['r'] + 4.5
+        for q in [c] + [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
+            dq = np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1])
+            inside |= (dq > rb['r'] - 3.6) & (dq < rb['r'] + 3.6)       # the ring carriageway covers it
     tri = tri[~inside]
     # remove slivers spanning both sides of road (long edges over road)
     P3 = np.c_[P[:, 0], Hh, P[:, 1]]
@@ -1284,6 +1310,11 @@ def build_roundabout_islands():
         I = orient_up(Pr_.reshape(-1, 3), strip_tris(nr + 1, 3))
         P_ = Pr_.reshape(-1, 3)
         add_node('1ROAD_RING_%d' % k_, P_, vnormals(P_, I), np.c_[P_[:, 0] / 5, P_[:, 2] / 5], I, 'road_apex')
+        top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 0.6, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
+        Pk_ = np.r_[top_, bot_ + outw_ * 0.4]; Ik_ = []
+        for j in range(nr): Ik_ += [j, j + 1, nr + 1 + j + 1, j, nr + 1 + j + 1, nr + 1 + j]
+        Ik_ = facing(Pk_, np.array(Ik_), np.repeat(outw_[:-1] + [0, 0.5, 0], 2, 0))
+        add_node('RING_EDGE_%d' % k_, Pk_, vnormals(Pk_, Ik_), np.c_[np.r_[ar, ar] * rb['r'] / 3, np.r_[np.zeros(nr + 1), np.ones(nr + 1) * 0.2]], Ik_, 'verge')
         r_in = rb['r'] - 3.6
         if r_in < 1.5: continue
         n = 48; a = np.linspace(0, 2 * np.pi, n, endpoint=False)
@@ -1483,6 +1514,79 @@ def build_boundary():
         seg = np.array([[ring[k, 0], y[k], ring[k, 1]], [ring[k + 1, 0], y[k + 1], ring[k + 1, 1]]])
         wall_prism(mb, seg, -25, 60, 2.0)
     NODES_OUT.append(kn5.Node('1WALL_BOUNDARY', mesh=mb.mesh('jersey', cast_shadows=False, renderable=False)))
+
+
+def ai_points():
+    idx = np.arange(5, NS - 5)
+    Pp = np.c_[CX[idx], H[idx] + 0.05, CZ[idx]]
+    for rb in ROUNDABOUTS:
+        d_ = np.hypot(Pp[:, 0] - rb['c'][0], Pp[:, 2] - rb['c'][1]); m_ = d_ < rb['r'] + 3.5
+        if m_.any():
+            ux = (Pp[m_, 0] - rb['c'][0]) / np.maximum(d_[m_], 1e-6); uz = (Pp[m_, 2] - rb['c'][1]) / np.maximum(d_[m_], 1e-6)
+            Pp[m_, 0] = rb['c'][0] + ux * rb['r']; Pp[m_, 2] = rb['c'][1] + uz * rb['r']
+            hh = roundabout_h(Pp[m_, 0], Pp[m_, 2])[1]
+            Pp[m_, 1] = np.where(hh == 0, Pp[m_, 1], hh + 0.05)
+    return Pp
+
+
+def fit_ai_to_road(max_iter=4):
+    """AC casts a vertical ray at each AI point and +-0.6 m to the sides: the first physics surface hit must be ROAD.
+    Lower ground that pokes through and add invisible road patches where there is no asphalt, until all rays pass."""
+    import re as _re
+    Pp = ai_points()
+    tg = np.gradient(Pp[:, [0, 2]], axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9
+    nr = np.c_[tg[:, 1], -tg[:, 0]]
+    rays = np.concatenate([Pp[:, [0, 2]] + nr * o for o in (0.0, 0.6, -0.6)]); ry = np.tile(Pp[:, 1], 3)
+    kd = cKDTree(rays)
+    patches = MB(); npatch = 0
+    for it in range(max_iter):
+        tris, kinds, owner = [], [], []
+        for ni, node in enumerate(NODES_OUT):
+            m = _re.match(r'^(\d+)([A-Z]+)', node.name)
+            if node.mesh is None or not m: continue
+            t = node.mesh.pos[node.mesh.idx.reshape(-1, 3)]
+            near = kd.query(t.mean(1)[:, [0, 2]], distance_upper_bound=60)[0] < 60
+            if not near.any(): continue
+            tris.append(t[near]); kinds += [m.group(2)] * int(near.sum()); owner += [ni] * int(near.sum())
+        T_ = np.concatenate(tris); kinds = np.array(kinds)
+        lo = T_[:, :, [0, 2]].min(1); hi = T_[:, :, [0, 2]].max(1)
+        cand = cKDTree(rays).query_ball_point((lo + hi) / 2, r=np.linalg.norm(hi - lo, axis=1) / 2 + 0.01)
+        best_y = np.full(len(rays), -1e9); best_k = np.array([''] * len(rays), dtype=object)
+        for ti, cl in enumerate(cand):
+            if not cl: continue
+            a, b, c = T_[ti]
+            for ri in cl:
+                x, z = rays[ri]
+                v0 = c - a; v1 = b - a; v2x, v2z = x - a[0], z - a[2]
+                d00 = v0[0] * v0[0] + v0[2] * v0[2]; d01 = v0[0] * v1[0] + v0[2] * v1[2]; d11 = v1[0] * v1[0] + v1[2] * v1[2]
+                d20 = v2x * v0[0] + v2z * v0[2]; d21 = v2x * v1[0] + v2z * v1[2]; den = d00 * d11 - d01 * d01
+                if abs(den) < 1e-12: continue
+                u = (d11 * d20 - d01 * d21) / den; v = (d00 * d21 - d01 * d20) / den
+                if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6: continue
+                y = a[1] + u * v0[1] + v * v1[1]
+                if y <= ry[ri] + 2.0 and y > best_y[ri]: best_y[ri] = y; best_k[ri] = kinds[ti]
+        bad = np.where(best_k != 'ROAD')[0]
+        print('AI ray check pass %d: %d bad rays' % (it + 1, len(bad)))
+        if not len(bad): break
+        for ri in bad:
+            x, z = rays[ri]; yref = ry[ri] - 0.05
+            # 1) push down any non-road physics vertex around the ray
+            for node in NODES_OUT:
+                m = _re.match(r'^(\d+)([A-Z]+)', node.name)
+                if node.mesh is None or not m or m.group(2) == 'ROAD': continue
+                pos = node.mesh.pos; dd = np.hypot(pos[:, 0] - x, pos[:, 2] - z)
+                sel = (dd < 3.0) & (pos[:, 1] > yref - 0.3)
+                if sel.any(): pos[sel, 1] = yref - 0.3
+            # 2) invisible asphalt patch under the ray
+            ang = np.linspace(0, 2 * np.pi, 9)[:-1]
+            Pd = np.r_[[[x, yref, z]], np.c_[x + np.cos(ang) * 1.2, np.full(8, yref - 0.02), z + np.sin(ang) * 1.2]]
+            Id = []
+            for j in range(8): Id += [0, 1 + j, 1 + (j + 1) % 8]
+            patches.add(Pd, np.tile([0, 1, 0], (9, 1)), np.zeros((9, 2)), orient_up(Pd, np.array(Id))); npatch += 1
+        if patches.nv:
+            NODES_OUT[:] = [n for n in NODES_OUT if n.name != '1ROAD_AIFIX']
+            NODES_OUT.append(kn5.Node('1ROAD_AIFIX', mesh=patches.mesh('road_side', cast_shadows=False, renderable=False)))
+    print('AI fit: %d invisible road patches' % npatch)
 
 
 def split_large_meshes(max_r=600.0, tile=450.0):
@@ -1735,7 +1839,7 @@ def build_guardrails():
         for kk in range(80):
             oi = DIDX[didx[:, kk]]
             other |= (np.abs(oi - np.arange(NS)) > 15) & (dpts[:, kk] < HW[oi] + VERGE + 4.0)
-        need &= ~inner_tight & ~other
+        need &= ~inner_tight & ~other & ~ring_zone(14.0)
         osm_rails = [q for k_, q in osm_barriers() if k_ == 'guard_rail']
         if osm_rails:
             kd_r = cKDTree(np.concatenate(osm_rails)); dr, _ = kd_r.query(np.c_[rx_, rz_])
@@ -2047,7 +2151,14 @@ IS_FIXED=0
 # ============================================================== AI line, pace notes, CSP config
 def _ai_bytes(idx):
     """fast_lane.ai v7 (format as written by OpenLaps, MIT): 20-byte points + 18-float extras, empty grid (AC rebuilds it)"""
-    Pp = np.c_[CX[idx], H[idx] + 0.05, CZ[idx]]
+    Pp = ai_points() if len(idx) == NS - 10 else np.c_[CX[idx], H[idx] + 0.05, CZ[idx]]
+    for rb in ([] if len(idx) == NS - 10 else ROUNDABOUTS):      # inside a roundabout the AI line runs on the ring
+        d_ = np.hypot(Pp[:, 0] - rb['c'][0], Pp[:, 2] - rb['c'][1]); m_ = d_ < rb['r'] + 3.5
+        if m_.any():
+            ux = (Pp[m_, 0] - rb['c'][0]) / np.maximum(d_[m_], 1e-6); uz = (Pp[m_, 2] - rb['c'][1]) / np.maximum(d_[m_], 1e-6)
+            Pp[m_, 0] = rb['c'][0] + ux * rb['r']; Pp[m_, 2] = rb['c'][1] + uz * rb['r']
+            hh = roundabout_h(Pp[m_, 0], Pp[m_, 2])[1]
+            Pp[m_, 1] = np.where(hh == 0, Pp[m_, 1], hh + 0.05)
     seg = np.linalg.norm(np.diff(Pp, axis=0), axis=1); L = np.r_[0, np.cumsum(seg)]; seg_next = np.r_[seg, seg[-1]]
     R = 1.0 / np.maximum(np.abs(KAPPA[idx]), 1e-4); speed = np.minimum(np.sqrt(9.0 * R), 40.0)
     n = len(idx); b = io.BytesIO()
@@ -2170,6 +2281,7 @@ def main():
     def collect(n):
         if n.mesh is not None and n.mesh.mat not in used_mats: used_mats.append(n.mesh.mat)
         for c in n.children: collect(c)
+    fit_ai_to_road()
     split_large_meshes()
     root = kn5.Node(TRACK_ID, NODES_OUT)
     collect(root)
