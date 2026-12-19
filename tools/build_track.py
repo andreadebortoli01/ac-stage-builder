@@ -833,6 +833,7 @@ def build_road():
     Iall = orient_up(Pall, strip_tris(NS, ncs)).reshape(-1, 3)
     seg = np.arange(len(Iall)) // (2 * (ncs - 1))
     apex = FOLDED[seg] | FOLDED[np.minimum(seg + 1, NS - 1)]
+    apex &= ~ring_zone(30.0)[seg]        # arms of a roundabout keep their painted edge lines
     mats_ = np.where(apex, 'road_apex', np.where(centre[seg], 'road_centre', 'road_edge'))
     RZ = ring_zone(3.0)
     inring = RZ[seg] & RZ[np.minimum(seg + 1, NS - 1)]
@@ -1925,6 +1926,15 @@ def build_buildings():
                     nn = e3 * end * pitch + np.array([0, 1.0, 0]); nn /= np.linalg.norm(nn)
                     I = facing(np.array(P), np.array([0, 1, 2]), nn)
                     put(('roof', False), P, [nn] * 3, [(0, 1), (2 * B_ / 3, 1), (B_ / 3, 0)], I)
+            # soffit (eave underside, seen from the street below) + fascia band around the eaves
+            ring_ = [q(-A_, -B_, eave), q(A_, -B_, eave), q(A_, B_, eave), q(-A_, B_, eave)]
+            Ps_ = np.array(ring_) - [0, 0.04, 0]
+            put(('plinth', False), Ps_, [[0, -1, 0]] * 4, [(0, 0)] * 4, facing(Ps_, np.array([0, 1, 2, 0, 2, 3]), np.array([0, -1.0, 0])))
+            for k2 in range(4):
+                a3, b3 = ring_[k2], ring_[(k2 + 1) % 4]
+                Pf = np.array([a3 + [0, 0.03, 0], b3 + [0, 0.03, 0], b3 - [0, 0.20, 0], a3 - [0, 0.20, 0]])
+                nf = (a3 + b3) / 2 - c3; nf[1] = 0; nf /= np.linalg.norm(nf) + 1e-9
+                put(('gutter', False), Pf, [nf] * 4, [(0, 0)] * 4, facing(Pf, np.array([0, 1, 2, 0, 2, 3]), nf))
             if not rustic and levels >= 2 and ha > 3.5 and hr.random() < 0.55:
                 side = 1 if hr.random() < 0.5 else -1
                 bw = min(2.4, ha * 0.45); by = ybase + floor_h - 0.05
@@ -1977,6 +1987,17 @@ def build_buildings():
             for k in range(n): Ir += [k, (k + 1) % n, n]
             Ir = orient_up(Pr, np.array(Ir))
             put(('roof', False), Pr, vnormals(Pr, Ir), np.c_[Pr[:, 0] / 3, Pr[:, 2] / 3], Ir)
+            # soffit + fascia (from below the roof was invisible)
+            Ps_ = np.r_[np.c_[ext[:, 0], np.full(n, yt - 0.19), ext[:, 1]], [[cen[0], yt - 0.19, cen[1]]]]
+            Is_ = []
+            for k2 in range(n): Is_ += [k2, (k2 + 1) % n, n]
+            Is_ = facing(Ps_, np.array(Is_), np.array([0, -1.0, 0]))
+            put(('plinth', False), Ps_, [[0, -1, 0]] * (n + 1), [(0, 0)] * (n + 1), Is_)
+            for k2 in range(n):
+                a3, b3 = ext[k2], ext[(k2 + 1) % n]
+                Pf = np.array([[a3[0], yt - 0.13, a3[1]], [b3[0], yt - 0.13, b3[1]], [b3[0], yt - 0.36, b3[1]], [a3[0], yt - 0.36, a3[1]]])
+                nf = np.array([b3[1] - a3[1], 0, -(b3[0] - a3[0])]); nf /= np.linalg.norm(nf) + 1e-9
+                put(('gutter', False), Pf, [nf] * 4, [(0, 0)] * 4, facing(Pf, np.array([0, 1, 2, 0, 2, 3]), nf))
         nb += 1
     cnt = 0
     for (tex, near), (Ps, Ns, UVs, Is) in groups.items():
