@@ -381,7 +381,7 @@ def _find_roundabouts():
         c, r = fit_circle(pts)
         dd, ii = road_dist([c[0]], [c[1]])
         if dd[0] > r + 40: continue
-        ROUNDABOUTS.append({'c': c, 'r': r, 'h': float(H[ii[0]] + road_y(HW[ii[0]], HW[ii[0]]) - 0.02),
+        ROUNDABOUTS.append({'c': c, 'r': r, 'nodes': g_, 'h': float(H[ii[0]] + road_y(HW[ii[0]], HW[ii[0]]) - 0.02),
                             'bridge': any(WAYS[w_]['tags'].get('bridge') not in (None, 'no') for w_ in [k_ for k_, w2 in WAYS.items() if w2['tags'].get('junction') in ('roundabout', 'circular') and set(w2['nodes']) & g_])})
     print('roundabouts near the course', len(ROUNDABOUTS), [(round(float(r_['c'][0])), round(float(r_['c'][1])), round(r_['r'], 1)) for r_ in ROUNDABOUTS])
 _find_roundabouts()
@@ -1373,14 +1373,64 @@ def build_roundabout_islands():
         I = orient_up(Pr_.reshape(-1, 3), strip_tris(nr + 1, 3))
         P_ = Pr_.reshape(-1, 3)
         add_node('1ROAD_RING_%d' % k_, P_, vnormals(P_, I), np.c_[P_[:, 0] / 5, P_[:, 2] / 5], I, 'road_apex')
-        for rl_, nm_ in ((rb['r'] + 3.2, 'O'), (max(rb['r'] - 3.2, 0.8), 'I')):     # white edge lines on the ring
-            Lp = []
-            for w_ in (-0.075, 0.075):
-                pts = np.c_[rb['c'][0] + np.cos(ar) * (rl_ + w_), rb['c'][1] + np.sin(ar) * (rl_ + w_)]
-                Lp.append(np.c_[pts[:, 0], roundabout_h(pts[:, 0], pts[:, 1])[1] - 0.02 + 0.03, pts[:, 1]])
-            PL = np.stack(Lp, 1).reshape(-1, 3); IL = orient_up(PL, strip_tris(nr + 1, 2))
-            NODES_OUT.append(kn5.Node('RING_LINE_%s_%d' % (nm_, k_), mesh=kn5.Mesh(PL, np.tile([0, 1, 0], (len(PL), 1)),
-                             np.c_[np.repeat(ar * rl_ / 2, 2), np.tile([0, 1], nr + 1)], IL, 'line', cast_shadows=False)))
+        # arms: OSM roads sharing a node with the ring -> gap in the outer line + dashed give-way line on the entry lane
+        arms = []
+        for wid, w in WAYS.items():
+            t = w['tags']
+            if t.get('highway') not in ROADT or t.get('junction') in ('roundabout', 'circular'): continue
+            ns = [n for n in w['nodes'] if n in NODES]
+            for j, n in enumerate(ns):
+                if n not in rb['nodes']: continue
+                x_, z_ = node_xz(n); a_ = math.atan2(z_ - rb['c'][1], x_ - rb['c'][0])
+                dd_, ii_ = road_dist([x_], [z_])
+                if wid in set(names0[s_][2] for s_ in SEG) and dd_[0] < 12: hw_ = float(HW[ii_[0]])
+                else: hw_ = {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5}.get(t['highway'], 2.3)
+                ow = t.get('oneway') in ('yes', '1', 'true')
+                inflow = None if not ow else (j == len(ns) - 1 or (0 < j < len(ns) - 1 and False))
+                if ow and j == 0: inflow = False
+                arms.append((a_, hw_, inflow))
+        Ro = rb['r'] + 3.2
+        gap = np.zeros(nr + 1, bool)
+        for a_, hw_, _ in arms:
+            da = np.angle(np.exp(1j * (ar - a_)))
+            gap |= np.abs(da) < (hw_ + 1.2) / Ro
+        def ring_strip(rl_, sel, name):
+            idx = np.where(sel)[0]
+            if len(idx) < 2: return
+            runs = np.split(idx, np.where(np.diff(idx) != 1)[0] + 1)
+            mb = MB()
+            for run in runs:
+                if len(run) < 2: continue
+                Lp = []
+                for w_ in (-0.075, 0.075):
+                    pts = np.c_[rb['c'][0] + np.cos(ar[run]) * (rl_ + w_), rb['c'][1] + np.sin(ar[run]) * (rl_ + w_)]
+                    Lp.append(np.c_[pts[:, 0], roundabout_h(pts[:, 0], pts[:, 1])[1] - 0.02 + 0.03, pts[:, 1]])
+                PL = np.stack(Lp, 1).reshape(-1, 3); IL = orient_up(PL, strip_tris(len(run), 2))
+                mb.add(PL, np.tile([0, 1, 0], (len(PL), 1)), np.c_[np.repeat(ar[run] * rl_ / 2, 2), np.tile([0, 1], len(run))], IL)
+            if mb.nv: NODES_OUT.append(kn5.Node(name, mesh=mb.mesh('line', cast_shadows=False)))
+        ring_strip(Ro, ~gap, 'RING_LINE_O_%d' % k_)
+        ring_strip(max(rb['r'] - 3.2, 0.8), np.ones(nr + 1, bool), 'RING_LINE_I_%d' % k_)
+        # give-way: dashes (0.5 m on, 0.5 m off, 0.3 m deep) across the entry lane, just outside the ring
+        mb = MB(); Ry = rb['r'] + 3.85
+        for a_, hw_, inflow in arms:
+            if inflow is False: continue
+            span = (2 * hw_ if inflow else hw_) / Ry
+            a0 = a_ + (hw_ / Ry if inflow else 0.0)       # entry lane = right half of the arm, i.e. towards lower angles
+            s_ = 0.15
+            while s_ + 0.5 <= span * Ry - 0.1:
+                aa = a0 - np.array([s_, s_ + 0.5]) / Ry
+                Q = []
+                for rr in (Ry - 0.15, Ry + 0.15):
+                    Q += [(rb['c'][0] + math.cos(v) * rr, rb['c'][1] + math.sin(v) * rr) for v in aa]
+                Q = np.array(Q)
+                rh_ = roundabout_h(Q[:, 0], Q[:, 1])[1]
+                dq, iq = road_dist(Q[:, 0], Q[:, 1])
+                ys = np.maximum(rh_ + 0.035, np.where(dq < HW[iq] + 0.3, H[iq] + road_y(dq, HW[iq]) + 0.025, -1e9))
+                Pq = np.c_[Q[:, 0], ys, Q[:, 1]][[0, 1, 3, 2]]
+                mb.add(Pq, np.tile([0, 1, 0], (4, 1)), [(0, 0), (1, 0), (1, 1), (0, 1)], orient_up(Pq, np.array([0, 1, 2, 0, 2, 3])))
+                s_ += 1.0
+        if mb.nv: NODES_OUT.append(kn5.Node('RING_GIVEWAY_%d' % k_, mesh=mb.mesh('line', cast_shadows=False)))
+        print('roundabout %d: %d arms' % (k_, len(arms)))
         top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 0.6, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
         Pk_ = np.r_[top_, bot_ + outw_ * 0.4]; Ik_ = []
         for j in range(nr): Ik_ += [j, j + 1, nr + 1 + j + 1, j, nr + 1 + j + 1, nr + 1 + j]
@@ -1806,6 +1856,7 @@ def build_buildings():
         rustic = t.get('building') in RUSTIC_T or t.get('building') == 'collapsed' or (t.get('building') == 'yes' and area > 380)
         try: levels = float(t.get('building:levels'))
         except Exception: levels = (1 if area < 70 else int(hr.choice([2, 2, 2, 3]))) if not rustic else 1
+        levels = max(1, int(math.ceil(levels - 0.01)))
         floor_h = 2.9 if not rustic else hr.uniform(4.0, 5.5)
         yb = terrain_h(poly[:, 0], poly[:, 1]); y0 = yb.min() - 0.6; ybase = min(yb.mean() + 0.35, yb.min() + 1.2)
         yt = ybase + floor_h * levels + 0.25
