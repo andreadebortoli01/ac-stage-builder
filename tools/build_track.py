@@ -1037,7 +1037,9 @@ def build_terrain(VE):
         Hh[m_] = np.maximum(Hh[m_], fill)
     # the ground must never poke through the road (AC crashes if an AI ray hits grass instead of asphalt)
     near_r = (dd < HW[ii] + VERGE + 3.0) & (K != 1)
-    cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii], 1.5, 0.25)
+    _nr = np.zeros(len(P), bool)
+    for rb in ROUNDABOUTS: _nr |= np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1]) < rb['r'] + 12
+    cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii] & ~_nr, 1.5, 0.25)
     Hh = np.where(near_r, np.minimum(Hh, cap), Hh)
     for rb in ROUNDABOUTS:
         dr_ = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
@@ -1432,7 +1434,7 @@ def build_roundabout_islands():
                 s_ += 1.0
         if mb.nv: NODES_OUT.append(kn5.Node('RING_GIVEWAY_%d' % k_, mesh=mb.mesh('line', cast_shadows=False)))
         print('roundabout %d: %d arms' % (k_, len(arms)))
-        top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 0.6, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
+        top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 2.0, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
         Pk_ = np.r_[top_, bot_ + outw_ * 0.4]; Ik_ = []
         for j in range(nr): Ik_ += [j, j + 1, nr + 1 + j + 1, j, nr + 1 + j + 1, nr + 1 + j]
         Ik_ = facing(Pk_, np.array(Ik_), np.repeat(outw_[:-1] + [0, 0.5, 0], 2, 0))
@@ -1935,26 +1937,35 @@ def build_buildings():
                 Pf = np.array([a3 + [0, 0.03, 0], b3 + [0, 0.03, 0], b3 - [0, 0.20, 0], a3 - [0, 0.20, 0]])
                 nf = (a3 + b3) / 2 - c3; nf[1] = 0; nf /= np.linalg.norm(nf) + 1e-9
                 put(('gutter', False), Pf, [nf] * 4, [(0, 0)] * 4, facing(Pf, np.array([0, 1, 2, 0, 2, 3]), nf))
-            if not rustic and levels >= 2 and ha > 3.5 and hr.random() < 0.55:
-                side = 1 if hr.random() < 0.5 else -1
-                bw = min(2.4, ha * 0.45); by = ybase + floor_h - 0.05
-                bc = q(hr.uniform(-ha + bw + 0.3, ha - bw - 0.3), side * (hb + 0.55), 0)
-                box(('plinth', False), bc, e3, n3, by - 0.18, by, bw, 0.55)
-                bd = 0.06 * side                     # slab starts 6 cm inside the wall: no gap
-                masonry = hr.random() < 0.5
-                # parapet: front + two sides; masonry wall or metal railing with a solid handrail
-                for cen_p, du_, hu_, dv_, hv_ in ((bc + n3 * side * 0.49, e3, bw, n3, 0.06),
-                                                   (bc - e3 * (bw - 0.06) - n3 * bd, n3, 0.55, e3, 0.06),
-                                                   (bc + e3 * (bw - 0.06) - n3 * bd, n3, 0.55, e3, 0.06)):
-                    if masonry:
-                        box(('plinth', False), cen_p, du_, dv_, by, by + 1.0, hu_, hv_)
-                    else:
-                        box(('plinth', False), cen_p, du_, dv_, by + 0.93, by + 1.03, hu_, 0.04)
-                        a0 = cen_p - du_ * hu_; a1 = cen_p + du_ * hu_; L_ = 2 * hu_
-                        Pq = np.array([a0 + [0, by, 0], a1 + [0, by, 0], a1 + [0, by + 0.95, 0], a0 + [0, by + 0.95, 0]])
-                        nq = np.cross(a1 - a0, [0, 1, 0]); nq = nq / (np.linalg.norm(nq) + 1e-9)
-                        put(('railing', False), np.r_[Pq, Pq], [nq] * 4 + [-nq] * 4, [(0, 1), (L_ / 1.6, 1), (L_ / 1.6, 0), (0, 0)] * 2,
-                            np.r_[facing(Pq, np.array([0, 1, 2, 0, 2, 3]), nq), facing(Pq, np.array([0, 1, 2, 0, 2, 3]), -nq) + 4])
+            if not rustic and levels >= 2 and hr.random() < 0.55:
+                # balcony on a real wall of the footprint (the min rectangle can be off the walls)
+                ed = [(k2, float(np.linalg.norm(poly[(k2 + 1) % n] - poly[k2]))) for k2 in range(n)]
+                ed = [e_ for e_ in ed if e_[1] >= 4.0]
+                if ed:
+                    k2, L2 = ed[int(hr.integers(len(ed)))]
+                    a2, b2 = poly[k2], poly[(k2 + 1) % n]
+                    du = np.array([b2[0] - a2[0], 0, b2[1] - a2[1]]) / L2
+                    dv = np.array([b2[1] - a2[1], 0, -(b2[0] - a2[0])]) / L2          # outward (poly is CCW)
+                    bw = min(2.4, L2 * 0.3); by = ybase + floor_h - 0.05
+                    mid = np.array([a2[0], 0, a2[1]]) + du * hr.uniform(bw + 0.3, L2 - bw - 0.3)
+                    bc = mid + dv * 0.53                       # slab from 3 cm inside the wall to 1.08 m out
+                    tip = bc + dv * 0.55
+                    tdd, tii = road_dist([tip[0]], [tip[2]])
+                    if tdd[0] > HW[tii[0]] + VERGE + 0.5:
+                        box(('plinth', False), bc, du, dv, by - 0.18, by, bw, 0.55)
+                        masonry = hr.random() < 0.5
+                        for cen_p, du_, hu_, dv_, hv_ in ((bc + dv * 0.49, du, bw, dv, 0.06),
+                                                           (bc - du * (bw - 0.06), dv, 0.55, du, 0.06),
+                                                           (bc + du * (bw - 0.06), dv, 0.55, du, 0.06)):
+                            if masonry:
+                                box(('plinth', False), cen_p, du_, dv_, by, by + 1.0, hu_, hv_)
+                            else:
+                                box(('plinth', False), cen_p, du_, dv_, by + 0.93, by + 1.03, hu_, 0.04)
+                                a0 = cen_p - du_ * hu_; a1 = cen_p + du_ * hu_; L_ = 2 * hu_
+                                Pq = np.array([a0 + [0, by, 0], a1 + [0, by, 0], a1 + [0, by + 0.95, 0], a0 + [0, by + 0.95, 0]])
+                                nq = np.cross(a1 - a0, [0, 1, 0]); nq = nq / (np.linalg.norm(nq) + 1e-9)
+                                put(('railing', False), np.r_[Pq, Pq], [nq] * 4 + [-nq] * 4, [(0, 1), (L_ / 1.6, 1), (L_ / 1.6, 0), (0, 0)] * 2,
+                                    np.r_[facing(Pq, np.array([0, 1, 2, 0, 2, 3]), nq), facing(Pq, np.array([0, 1, 2, 0, 2, 3]), -nq) + 4])
             for side in ((1, -1) if not hip else ()):
                 P = [q(-A_, side * B_, eave), q(A_, side * B_, eave), q(A_, 0, ridge), q(-A_, 0, ridge)]
                 slope = math.hypot(B_, ridge - eave)
