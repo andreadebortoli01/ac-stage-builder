@@ -203,9 +203,9 @@ def tex_ice_lane():
 
 def tex_ice_plaza():
     s = 1024; n = noise(s, 1.7, 21); c = (np.abs(noise(s, 2.1, 22)) < 0.02) * 14
-    a = np.stack([205 + n * 8 + c, 220 + n * 8 + c, 232 + n * 6 + c], -1)
-    frost = np.clip(noise(s, 1.1, 23) * 0.5 + 0.3, 0, 1)[..., None]
-    a = a * (1 - frost * 0.5) + np.array([240, 244, 250]) * frost * 0.5
+    a = np.stack([212 + n * 3 + c, 226 + n * 3 + c, 236 + n * 2.5 + c], -1)
+    frost = np.clip(noise(s, 2.4, 23) * 0.25 + 0.3, 0, 1)[..., None]           # only fine frost: no large blotches that show the tiling
+    a = a * (1 - frost * 0.35) + np.array([240, 244, 250]) * frost * 0.35
     return dds.encode(rgba(a))
 
 
@@ -251,7 +251,43 @@ def tex_far():
 
 TEX['snow.dds'] = tex_snow((236, 240, 247), 1)
 TEX['snow_lake.dds'] = tex_snow((228, 236, 246), 2, var=5)
-TEX['snowbank.dds'] = tex_snow((244, 246, 251), 3, var=10)
+def tex_bank():
+    h, w = 512, 256; n = noise(512, 1.3, 3)[:, :w] * 7 + noise(512, 0.7, 4)[:, :w] * 2
+    x = np.arange(w)[None, :] / (w - 1)                                  # 0 = lane side foot, 1 = outer foot
+    spray = np.exp(-(x / 0.22) ** 2) * (0.55 + 0.45 * np.clip(noise(512, 1.0, 5)[:, :w], -1, 1))
+    shade = np.exp(-((1 - x) / 0.18) ** 2) * 0.6 + np.exp(-(x / 0.12) ** 2) * 0.3
+    base = np.stack([246 + n, 248 + n, 252 + n], -1)
+    base = base * (1 - shade[..., None] * 0.12) - shade[..., None] * np.array([18, 10, 0])
+    base = base * (1 - spray[..., None] * 0.22) + np.array([150, 150, 148]) * spray[..., None] * 0.22
+    return dds.encode(rgba(base))
+
+
+def tex_road_snow():
+    s_ = 512; n = noise(s_, 1.2, 71); x = np.arange(s_)[None, :] / s_
+    a = np.stack([98 + n * 8, 100 + n * 8, 104 + n * 8], -1)
+    tracks = np.exp(-((x - 0.27) / 0.07) ** 2) + np.exp(-((x - 0.73) / 0.07) ** 2)
+    cover = np.clip(0.75 - tracks * 0.9 + noise(s_, 1.6, 72) * 0.25, 0, 1)            # packed snow between the wheel tracks
+    edge = np.clip(1 - np.minimum(x, 1 - x) / 0.12, 0, 1)
+    cover = np.maximum(cover, edge)
+    a = a * (1 - cover[..., None]) + np.array([228, 232, 238]) * cover[..., None]
+    return dds.encode(rgba(a))
+
+
+def tex_board(txt, sub, bg, fg):
+    im = Image.new('RGBA', (1024, 256), bg + (255,)); d = ImageDraw.Draw(im)
+    try: fb = ImageFont.truetype('arialbd.ttf', 120); fs = ImageFont.truetype('arialbd.ttf', 44)
+    except Exception: fb = fs = ImageFont.load_default()
+    d.text((512, 105), txt, fill=fg + (255,), font=fb, anchor='mm'); d.text((512, 205), sub, fill=fg + (255,), font=fs, anchor='mm')
+    return dds.encode(np.asarray(im))
+
+
+TEX['snowbank.dds'] = tex_bank()
+TEX['road_snow.dds'] = tex_road_snow()
+TEX['board0.dds'] = tex_board('LIVIGNO ICE', 'LAGO DI LIVIGNO  -  1795 m', (20, 60, 140), (255, 255, 255))
+TEX['board1.dds'] = tex_board('ICE DRIVING', 'NEVE BATTUTA  -  GOMME CHIODATE', (230, 230, 235), (20, 60, 140))
+TEX['board2.dds'] = tex_board('DRIFT ZONE', 'AC STAGE BUILDER', (240, 120, 20), (255, 255, 255))
+TEX['marker.dds'] = dds.encode(rgba(np.repeat(np.repeat(np.array([[[245, 120, 20]], [[245, 120, 20]], [[245, 120, 20]], [[20, 20, 20]]], float), 16, 0), 4, 1)))
+TEX['lamp.dds'] = dds.solid((250, 248, 230))
 TEX['ice_lane.dds'] = tex_ice_lane()
 TEX['ice_plaza.dds'] = tex_ice_plaza()
 TEX['rock.dds'] = tex_rock()
@@ -271,6 +307,10 @@ TEX['far.dds'], S2META = tex_far()
 mat('snow', 'snow.dds', ksAmbient=0.48, ksDiffuse=0.42)
 mat('snow_lake', 'snow_lake.dds', ksAmbient=0.48, ksDiffuse=0.42, ksSpecular=0.15, ksSpecularEXP=30.0)
 mat('snowbank', 'snowbank.dds', ksAmbient=0.5, ksDiffuse=0.42)
+mat('road_snow', 'road_snow.dds', ksAmbient=0.45, ksDiffuse=0.42, ksSpecular=0.2, ksSpecularEXP=40.0)
+for k in range(3): mat('board%d' % k, 'board%d.dds' % k, ksAmbient=0.5, ksDiffuse=0.45)
+mat('marker', 'marker.dds', ksAmbient=0.55, ksDiffuse=0.5)
+mat('lamp', 'lamp.dds', ksAmbient=0.6, ksDiffuse=0.4, ksEmissive=(1.5, 1.5, 1.3))
 mat('ice_lane', 'ice_lane.dds', ksAmbient=0.42, ksDiffuse=0.4, ksSpecular=0.55, ksSpecularEXP=80.0)
 mat('ice_plaza', 'ice_plaza.dds', ksAmbient=0.44, ksDiffuse=0.4, ksSpecular=0.45, ksSpecularEXP=60.0)
 mat('rock', 'rock.dds', ksAmbient=0.42, ksDiffuse=0.45)
@@ -287,8 +327,59 @@ mat('line', 'line.dds', ksAmbient=0.5, ksDiffuse=0.5)
 mat('far', 'far.dds', ksAmbient=0.5, ksDiffuse=0.4)
 
 
-# ------------------------------------------------------------------ terrain (snow) + frozen lake
+# ------------------------------------------------------------------ roads (OSM, snowy) + entrance to the plaza
 R_DET = 1700.0
+osm = json.load(open(os.path.join(DATA, 'osm_all.json')))
+NODES_OSM = {int(k): v for k, v in osm['nodes'].items()}
+RCLASS = {'primary': 4.0, 'secondary': 3.6, 'tertiary': 3.2, 'unclassified': 2.8, 'residential': 2.7, 'service': 2.2, 'track': 2.0}
+ROADS = []          # dicts: xz (n,2), y (n,), hw, name
+
+
+def resample(pts, step=2.0):
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    if L[-1] < step: return pts
+    s_ = np.arange(0, L[-1], step); return np.c_[np.interp(s_, L, pts[:, 0]), np.interp(s_, L, pts[:, 1])]
+
+
+def road_profile(q):
+    y = dem(q[:, 0], q[:, 1])
+    return gaussian_filter1d(y, 4, mode='nearest') if len(y) > 4 else y
+
+
+for wid, w_ in osm['ways'].items():
+    hw_ = RCLASS.get(w_['tags'].get('highway'))
+    if hw_ is None or w_['tags'].get('tunnel') not in (None, 'no'): continue
+    ns = [n for n in w_['nodes'] if n in NODES_OSM]
+    if len(ns) < 2: continue
+    q = resample(np.array([to_xz(*NODES_OSM[n]) for n in ns], float))
+    keep = np.hypot(q[:, 0] - CX0, q[:, 1] - CZ0) < 1450
+    if keep.sum() < 3: continue
+    q = q[keep]
+    y = road_profile(q)
+    if (y < Y0 + 0.6).mean() > 0.5: continue                       # ways drawn across the frozen lake
+    ROADS.append({'xz': q, 'y': np.maximum(y, Y0 + 0.04), 'hw': hw_, 'name': w_['tags'].get('name', ''), 'cls': w_['tags']['highway']})
+# entrance: from the closest main road down to the plaza edge
+main = [r for r in ROADS if r['cls'] in ('primary', 'secondary', 'tertiary', 'unclassified')] or ROADS
+best = min(((np.hypot(r['xz'][:, 0] - CX0, r['xz'][:, 1] - CZ0).min(), k) for k, r in enumerate(main)))[1]
+rr = main[best]; jR = int(np.argmin(np.hypot(rr['xz'][:, 0] - CX0, rr['xz'][:, 1] - CZ0)))
+RPT = rr['xz'][jR]
+du_, dv_ = xz2uv(RPT[0], RPT[1]); dirn = np.array([du_, dv_]) / math.hypot(du_, dv_)
+t_ = 0.0
+while in_plaza(dirn[0] * t_, dirn[1] * t_): t_ += 1.0
+BU = dirn * (t_ - 18.0)                                             # 18 m inside the plaza edge
+B = np.array(uv2xz(BU[0], BU[1]))
+ent = resample(np.array([B, RPT]), 2.0)
+ey = road_profile(ent); eu, ev = xz2uv(ent[:, 0], ent[:, 1])
+ey = np.where(in_plaza(eu, ev, m=8), Y0 + 0.04, np.maximum(ey, Y0 + 0.04))
+ey = gaussian_filter1d(ey, 3, mode='nearest'); ey[in_plaza(eu, ev, m=2)] = Y0 + 0.035
+ENT = {'xz': ent, 'y': ey, 'hw': 4.0, 'name': 'ingresso', 'cls': 'entrance'}
+ROADS.append(ENT)
+print('entrance %.0f m from %s, %d roads' % (len(ent) * 2.0, rr['name'] or rr['cls'], len(ROADS)))
+_rp = np.concatenate([r['xz'] for r in ROADS]); _ry = np.concatenate([r['y'] for r in ROADS])
+_rh = np.concatenate([np.full(len(r['xz']), r['hw']) for r in ROADS]); _rkd = cKDTree(_rp)
+_ekd = cKDTree(ent)
+
+# ------------------------------------------------------------------ terrain (snow) + frozen lake
 xs = np.arange(CX0 - R_DET, CX0 + R_DET + 1, 12.0); zs = np.arange(CZ0 - R_DET, CZ0 + R_DET + 1, 12.0)
 gx, gz = np.meshgrid(xs, zs); nz_, nx_ = gx.shape
 gh = dem(gx.ravel(), gz.ravel()).reshape(gx.shape)
@@ -301,6 +392,11 @@ gh = np.where(lake | plaza_g, Y0 - 0.12, gh)
 dl = distance_transform_edt(~(lake | plaza_g)) * 12.0
 w = np.clip(dl / 25.0, 0, 1); w = w * w * (3 - 2 * w)
 gh = (Y0 - 0.12) * (1 - w) + gh * w
+# flatten the ground under the roads (cut / fill), blended over 9 m
+dr, ir = _rkd.query(np.c_[gx.ravel(), gz.ravel()])
+t2 = np.clip((dr - _rh[ir] - 1.5) / 9.0, 0, 1); t2 = t2 * t2 * (3 - 2 * t2)
+ghr = gh.ravel(); ghr = np.where(dr < _rh[ir] + 10.5, (_ry[ir] - 0.14) * (1 - t2) + ghr * t2, ghr)
+gh = ghr.reshape(gh.shape)
 P = np.c_[gx.ravel(), gh.ravel(), gz.ravel()]
 I = orient_up(P, strip(nz_, nx_))
 N = vnormals(P, I)
@@ -334,7 +430,7 @@ emit('1ROAD_ICE', Pl.reshape(-1, 3), np.tile([0, 1.0, 0], ((NS + 1) * len(fr), 1
 
 # ------------------------------------------------------------------ snowbanks along the lane + around the plaza
 def bank(path_xz, side_vec, y0, w, h, name, closed=True, seed=0):
-    n = len(path_xz); r = np.random.default_rng(seed)
+    n = len(path_xz); r = np.random.default_rng(seed); y0 = np.broadcast_to(np.asarray(y0, float), (n,))
     prof_o = np.array([0, 0.18, 0.5, 0.82, 1.0]) * w; prof_h = np.array([0.02, 0.62, 1.0, 0.6, 0.0]) * h
     lump = 1 + gaussian_filter1d(r.normal(0, 0.25, n), 3, mode='wrap' if closed else 'nearest')
     rows = []
@@ -344,7 +440,7 @@ def bank(path_xz, side_vec, y0, w, h, name, closed=True, seed=0):
     if closed: Pb = np.r_[Pb, Pb[:1]]
     nu = len(Pb); Pf = Pb.reshape(-1, 3)
     Ib = orient_up(Pf, strip(nu, len(prof_o)))
-    uv = np.stack([np.repeat((prof_o / 4.0)[None, :], nu, 0), np.repeat((np.arange(nu) * 2.0 / 6.0)[:, None], len(prof_o), 1)], -1).reshape(-1, 2)
+    uv = np.stack([np.repeat((prof_o / w * 0.98 + 0.01)[None, :], nu, 0), np.repeat((np.arange(nu) * 2.0 / 8.0)[:, None], len(prof_o), 1)], -1).reshape(-1, 2)
     emit(name, Pf, vnormals(Pf, Ib), uv, Ib, 'snowbank')
 
 
@@ -366,9 +462,26 @@ tg = np.roll(rxz, -1, 0) - np.roll(rxz, 1, 0); tg /= np.linalg.norm(tg, axis=1, 
 outv = np.c_[tg[:, 1], -tg[:, 0]]
 mid = np.c_[CX0, CZ0]
 if np.mean(np.sum((rxz + outv - mid) ** 2, 1) - np.sum((rxz - mid) ** 2, 1)) < 0: outv = -outv
-bank(rxz, outv, Y0 + 0.02, 7.0, 2.2, '1BANK_OUTER', seed=9)
+gap = _ekd.query(rxz)[0] < ENT['hw'] + 3.0
+k0 = int(np.where(gap)[0][-1]) + 1                                   # open the ring right after the gap
+order = np.r_[np.arange(k0, len(rxz)), np.arange(0, k0)]; order = order[~gap[order]]
+bank(rxz[order], outv[order], Y0 + 0.02, 7.0, 2.2, '1BANK_OUTER', closed=False, seed=9)
 wb = MB(); wr = rxz + outv * 9.0
+wgap = _ekd.query(wr)[0] < ENT['hw'] + 8.0
+
+
+def wall_box(mb_, a, b, y0, y1, th=0.6):
+    d = b - a; L = np.linalg.norm(d); nrm = np.array([d[1], -d[0]]) / max(L, 1e-6)
+    q = [a + nrm * th, b + nrm * th, b - nrm * th, a - nrm * th]
+    Pq = np.array([[p[0], y0, p[1]] for p in q] + [[p[0], y1, p[1]] for p in q]); Iq = []
+    for f in range(4): f2 = (f + 1) % 4; Iq += [f, f2, 4 + f2, f, 4 + f2, 4 + f]
+    Iq += [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]
+    ctr = Pq.mean(0); tt = np.array(Iq).reshape(-1, 3); Iq = facing(Pq, np.array(Iq), Pq[tt].mean(1) - ctr)
+    mb_.add(Pq, vnormals(Pq, Iq), np.zeros((8, 2)), Iq)
+
+
 for k in range(len(wr)):
+    if wgap[k] or wgap[(k + 1) % len(wr)]: continue
     a, b = wr[k], wr[(k + 1) % len(wr)]; d = b - a; L = np.linalg.norm(d); nrm = np.array([d[1], -d[0]]) / max(L, 1e-6)
     q = [a + nrm * 0.6, b + nrm * 0.6, b - nrm * 0.6, a - nrm * 0.6]
     Pq = np.array([[p[0], Y0 - 2, p[1]] for p in q] + [[p[0], Y0 + 6, p[1]] for p in q]); Iq = []
@@ -376,7 +489,36 @@ for k in range(len(wr)):
     Iq += [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]
     ctr = Pq.mean(0); tt = np.array(Iq).reshape(-1, 3); Iq = facing(Pq, np.array(Iq), Pq[tt].mean(1) - ctr)
     wb.add(Pq, vnormals(Pq, Iq), np.zeros((8, 2)), Iq)
+# outer limit of the scenery: invisible ring wall
+bang = np.linspace(0, 2 * np.pi, 400, endpoint=False); br = R_DET - 80
+bxz = np.c_[CX0 + np.cos(bang) * br, CZ0 + np.sin(bang) * br]
+for k in range(len(bxz)):
+    a, b = bxz[k], bxz[(k + 1) % len(bxz)]; ya = float(terr([a[0]], [a[1]])[0])
+    wall_box(wb, a, b, ya - 30, ya + 60, 1.0)
 emit_mb('1WALL_PLAZA', wb, 'post', cast_shadows=False, renderable=False)
+
+# roads: snowy asphalt strips on the flattened ground, entrance in packed snow between plowed banks
+rmb = MB(); emb = MB()
+for r in ROADS:
+    q = r['xz']
+    if len(q) < 2: continue
+    tg = np.gradient(q, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9; lf = np.c_[-tg[:, 1], tg[:, 0]]
+    n = len(q); L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+    fr2 = np.linspace(-1, 1, 5)
+    rows2 = [np.c_[q[:, 0] + lf[:, 0] * r['hw'] * f, r['y'] - 0.02 * abs(f), q[:, 1] + lf[:, 1] * r['hw'] * f] for f in fr2]
+    Pr2 = np.stack(rows2, 1).reshape(-1, 3)
+    UVr = np.stack([np.repeat(((fr2 + 1) / 2)[None, :], n, 0), np.repeat((L / 10.0)[:, None], 5, 1)], -1).reshape(-1, 2)
+    Ir2 = orient_up(Pr2, strip(n, 5))
+    (emb if r is ENT else rmb).add(Pr2, np.tile([0, 1.0, 0], (len(Pr2), 1)), UVr, Ir2)
+    if r is ENT:
+        eu2, ev2 = xz2uv(q[:, 0], q[:, 1]); outp = ~in_plaza(eu2, ev2, m=6)
+        for side in (1, -1):
+            sel = outp & (np.arange(n) < n - 6)
+            if sel.sum() > 3:
+                bank(np.c_[q[sel, 0] + lf[sel, 0] * (r['hw'] + 0.3) * side, q[sel, 1] + lf[sel, 1] * (r['hw'] + 0.3) * side], lf[sel] * side,
+                     r['y'][sel], 2.6, 1.0, '1BANK_ENT%d' % (side > 0), closed=False, seed=20 + side)
+emit_mb('1ROAD_STREET', rmb, 'road_snow')
+emit_mb('1ROAD_ENTRANCE', emb, 'road_snow')
 
 # ------------------------------------------------------------------ conifers (dark, low slopes below the tree line, not on the lake)
 def conifer(mb_g, mb_s, mb_t, x, y, z, h, r):
@@ -419,6 +561,7 @@ for spacing, r0, r1 in ((10.0, 0, 650), (17.0, 650, 1500)):
     ok = (hh > Y0 + 1.5) & (hh < 2250)
     if sat_lum is not None: ok &= sat_lum(tx_, tz_) < 72
     uu, vv = xz2uv(tx_, tz_); ok &= ~in_plaza(uu, vv, m=30)
+    ok &= _rkd.query(np.c_[tx_, tz_])[0] > _rh[_rkd.query(np.c_[tx_, tz_])[1]] + 4.0
     for x, z, y in zip(tx_[ok], tz_[ok], hh[ok]):
         h = RNG.uniform(9, 19); conifer(mg, ms, mt, x, y, z, h, h * RNG.uniform(0.22, 0.3)); ntree += 1
         if mg.nv > 40000: emit_mb('TREES_G%d' % ntree, mg, 'conifer'); emit_mb('TREES_S%d' % ntree, ms, 'conifer_snow'); mg, ms = MB(), MB()
@@ -426,8 +569,6 @@ emit_mb('TREES_G_END', mg, 'conifer'); emit_mb('TREES_S_END', ms, 'conifer_snow'
 print('conifers', ntree)
 
 # ------------------------------------------------------------------ village buildings (OSM)
-osm = json.load(open(os.path.join(DATA, 'osm_all.json')))
-NODES_OSM = {int(k): v for k, v in osm['nodes'].items()}
 hb = {}
 nb = 0
 for wid, w_ in osm['ways'].items():
@@ -439,6 +580,7 @@ for wid, w_ in osm['ways'].items():
     if np.hypot(cen[0] - CX0, cen[1] - CZ0) > 1600: continue
     area = 0.5 * abs(np.dot(poly[:, 0], np.roll(poly[:, 1], 1)) - np.dot(poly[:, 1], np.roll(poly[:, 0], 1)))
     if area < 12: continue
+    if (_rkd.query(poly)[0] < 2.0).any(): continue
     if np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1]) < 0: poly = poly[::-1]
     r_ = np.random.default_rng(int(wid))
     try: lv = max(1, int(float(w_['tags'].get('building:levels', 0)) + 0.99))
@@ -513,7 +655,7 @@ lm = MB(); lm.add(Pq, np.tile([0, 1.0, 0], (4, 1)), np.zeros((4, 2)), orient_up(
 # cones on the inside of every tight corner
 cm = MB(); nc = 0
 for i in range(0, NS, 6):
-    if abs(KAPPA[i]) < 1 / 45.0: continue
+    if abs(KAPPA[i]) < 1 / 75.0: continue
     side = -np.sign(KAPPA[i]); pp, ff, ll = frame(i, side * (HW - 0.6))
     a = np.linspace(0, 2 * np.pi, 8, endpoint=False)
     Pc = np.r_[np.c_[pp[0] + np.cos(a) * 0.17, np.full(8, pp[1]), pp[2] + np.sin(a) * 0.17], [[pp[0], pp[1] + 0.5, pp[2]]]]
@@ -522,6 +664,78 @@ for i in range(0, NS, 6):
     Ic = facing(Pc, np.array(Ic), np.array([Pc[[k, (k + 1) % 8, 8]].mean(0) - (pp + [0, 0.1, 0]) for k in range(8)]))
     cm.add(Pc, vnormals(Pc, Ic), np.zeros((9, 2)), Ic); nc += 1
 emit_mb('CONES', cm, 'cone')
+
+
+def box(mb_, c3, du, dv, y0, y1, hu, hv, uvs=1.0):
+    cs = [c3 + du * a * hu + dv * b * hv for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    Pb = np.array([q_ + [0, y0, 0] for q_ in cs] + [q_ + [0, y1, 0] for q_ in cs]); Ib = []
+    for f_ in range(4): a_, b_ = f_, (f_ + 1) % 4; Ib += [a_, b_, 4 + b_, a_, 4 + b_, 4 + a_]
+    Ib += [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]
+    tt = np.array(Ib).reshape(-1, 3); Ib = facing(Pb, np.array(Ib), Pb[tt].mean(1) - (c3 + [0, (y0 + y1) / 2, 0]))
+    mb_.add(Pb, vnormals(Pb, Ib), np.c_[(Pb[:, 0] + Pb[:, 2]) * 0.25 * uvs, Pb[:, 1] * 0.25 * uvs], Ib)
+
+
+# snow marker poles (orange, black tip) on the outer edge of the lane banks, every ~24 m
+mk = MB(); X3 = np.array([1.0, 0, 0]); Z3 = np.array([0, 0, 1.0])
+for i in range(0, NS, 12):
+    for side in (1, -1):
+        pp, ff, ll = frame(i, side * (HW + BANK_W + 0.6))
+        y_ = Y0 + 0.02
+        Pm = []; a = np.linspace(0, 2 * np.pi, 6, endpoint=False)
+        ring0 = np.c_[pp[0] + np.cos(a) * 0.03, np.full(6, y_), pp[2] + np.sin(a) * 0.03]
+        ring1 = ring0 + [0, 1.7, 0]
+        Pm = np.r_[ring0, ring1]; Im = []
+        for k in range(6): k2 = (k + 1) % 6; Im += [k, k2, 6 + k2, k, 6 + k2, 6 + k]
+        tt = np.array(Im).reshape(-1, 3); Im = facing(Pm, np.array(Im), Pm[tt].mean(1) - (pp + [0, 0.85, 0]))
+        mk.add(Pm, vnormals(Pm, Im), np.c_[np.r_[a, a] / 6, np.r_[np.zeros(6), np.ones(6) * 0.999]], Im)
+emit_mb('MARKERS', mk, 'marker', cast_shadows=False)
+
+# advertising boards behind the lane banks of the start straight (invented names)
+bd = {0: MB(), 1: MB(), 2: MB()}; kb = 0
+for i in range(I_SF - 60, I_SF + 60, 7):
+    for side in (1, -1):
+        pp, ff, ll = frame(i, side * (HW + BANK_W + 2.0))
+        c_ = pp.copy(); c_[1] = Y0 + 0.02; want = -ll * side
+        rt = np.cross([0, 1.0, 0], want); rt /= np.linalg.norm(rt)
+        Pq = np.array([c_ - rt * 2.9 + [0, 0.25, 0], c_ + rt * 2.9 + [0, 0.25, 0], c_ + rt * 2.9 + [0, 1.25, 0], c_ - rt * 2.9 + [0, 1.25, 0]])
+        m_ = bd[kb % 3]; kb += 1
+        m_.add(Pq, [want] * 4, [(0, 1), (1, 1), (1, 0), (0, 0)], facing(Pq, np.array([0, 1, 2, 0, 2, 3]), want))
+        Pk = Pq + want * -0.04; m_.add(Pk, [-want] * 4, [(0, 1), (1, 1), (1, 0), (0, 0)], facing(Pk, np.array([0, 1, 2, 0, 2, 3]), -want))
+for k, m_ in bd.items(): emit_mb('BOARDS_%d' % k, m_, 'board%d' % k)
+
+# light towers around the plaza, just behind the berm
+lt = MB(); lh = MB()
+for k in range(10):
+    a = 2 * np.pi * k / 10
+    o = plaza_ring(0.0)[int(k * 72)]; x_, z_ = uv2xz(o[0], o[1]); c_ = np.array([x_, 0, z_])
+    ov = np.array([x_ - CX0, 0, z_ - CZ0]); ov /= np.linalg.norm(ov); c_ = c_ + ov * 12.0
+    y_ = float(terr([c_[0]], [c_[2]])[0])
+    box(lt, c_, X3, Z3, y_ - 0.5, y_ + 18.0, 0.22, 0.22)
+    box(lh, c_ - ov * 0.6, X3, Z3, y_ + 17.6, y_ + 18.6, 1.3, 0.5)
+emit_mb('LIGHT_TOWERS', lt, 'post'); emit_mb('LIGHT_HEADS', lh, 'lamp', cast_shadows=False)
+
+# entrance arch over the access road (where it enters the plaza) + race control hut beside it
+eu2, ev2 = xz2uv(ent[:, 0], ent[:, 1]); jE = int(np.argmax(~in_plaza(eu2, ev2, m=8)))
+pe = np.array([ent[jE, 0], ENT['y'][jE], ent[jE, 1]]); fe = np.array([ent[min(jE + 1, len(ent) - 1), 0] - ent[jE, 0], 0, ent[min(jE + 1, len(ent) - 1), 1] - ent[jE, 1]])
+fe /= np.linalg.norm(fe); le = np.array([-fe[2], 0, fe[0]])
+am = MB(); aw = ENT['hw'] + 3.5
+for s_ in (1, -1): box(am, pe + le * aw * s_, X3, Z3, pe[1] - 0.5, pe[1] + 5.6, 0.15, 0.15)
+emit_mb('ARCH_POSTS', am, 'post')
+for sgn in (1, -1):
+    want = fe * sgn; c_ = pe + fe * 0.05 * sgn
+    Pq = np.array([c_ - le * aw + [0, 4.4, 0], c_ + le * aw + [0, 4.4, 0], c_ + le * aw + [0, 5.6, 0], c_ - le * aw + [0, 5.6, 0]])
+    Pq[:, 1] = pe[1] + np.array([4.4, 4.4, 5.6, 5.6])
+    UVq = [(1, 1), (0, 1), (0, 0), (1, 0)] if sgn > 0 else [(0, 1), (1, 1), (1, 0), (0, 0)]
+    m_ = MB(); m_.add(Pq, [want] * 4, UVq, facing(Pq, np.array([0, 1, 2, 0, 2, 3]), want)); emit_mb('ARCH_BANNER_%d' % (sgn > 0), m_, 'banner')
+hc = pe + le * (aw + 9.0) + fe * 6.0; hy = float(terr([hc[0]], [hc[2]])[0])
+hw_ = MB(); hr_ = MB()
+box(hw_, hc, fe, le, hy - 0.6, hy + 2.8, 3.0, 2.2, uvs=0.25)
+Pr = np.array([hc + fe * 3.5 + le * 2.7 + [0, 2.8, 0], hc - fe * 3.5 + le * 2.7 + [0, 2.8, 0], hc - fe * 3.5 + [0, 4.2, 0], hc + fe * 3.5 + [0, 4.2, 0],
+               hc + fe * 3.5 - le * 2.7 + [0, 2.8, 0], hc - fe * 3.5 - le * 2.7 + [0, 2.8, 0]])
+Pr[:, 1] += hy
+for tri_ in ((0, 1, 2, 0, 2, 3), (4, 3, 2, 4, 2, 5)):
+    Iq = orient_up(Pr, np.array(tri_)); hr_.add(Pr, vnormals(Pr, Iq), np.c_[Pr[:, 0] / 3, Pr[:, 2] / 3], Iq)
+emit_mb('HUT_WALLS', hw_, 'facade0'); emit_mb('HUT_ROOF', hr_, 'roof')
 # grid (behind the line), pits (parking row on the plaza, off the lane), hotlap, timing
 for k in range(8):
     pp, ff, ll = frame(I_SF - 5 - k * 4, (2.2 if k % 2 == 0 else -2.2))
