@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="160" alt="AC Stage Builder logo"></p>
+
 # AC Stage Builder
 
 © 2026 Andrea De Bortoli — [github.com/andreadebortoli01](https://github.com/andreadebortoli01)

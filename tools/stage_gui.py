@@ -9,7 +9,7 @@ STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
 JOBS = {}
 
-HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS per Assetto Corsa</title>
+HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS per Assetto Corsa</title><link rel="icon" href="/logo.svg">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -44,7 +44,7 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  .leaflet-container{background:#1b1f25}
 </style></head><body>
 <div id="side">
- <header><h1>Creatore <b>PS</b> &rarr; Assetto Corsa</h1><div>Strade reali da OpenStreetMap, quote TINITALY, installazione automatica</div><div style="margin-top:4px">&copy; Andrea De Bortoli &middot; <a style="color:#f5b400" href="https://github.com/andreadebortoli01" target="_blank">github.com/andreadebortoli01</a></div></header>
+ <header><img src="/logo.svg" width="46" height="46" style="float:left;margin:0 12px 0 0"><h1>Creatore <b>PS</b> &rarr; Assetto Corsa</h1><div>Strade reali da OpenStreetMap, quote TINITALY, installazione automatica</div><div style="margin-top:4px">&copy; Andrea De Bortoli &middot; <a style="color:#f5b400" href="https://github.com/andreadebortoli01" target="_blank">github.com/andreadebortoli01</a></div></header>
  <div class="card"><h2><span class="num">1</span>Percorso</h2>
   <div class="hint"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>
   Trascina i punti per correggerli, clic destro per toglierli.</div>
@@ -215,6 +215,8 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path == '/':
             return self.send(200, HTML, 'text/html; charset=utf-8')
+        if u.path == '/logo.svg':
+            return self.send(200, open(os.path.join(ROOT, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
         if u.path == '/api/route':
             r = requests.get('https://router.project-osrm.org/route/v1/driving/' + q['c'][0], params={'overview': 'full', 'geometries': 'geojson'},
                              headers={'User-Agent': 'ac-track-builder/1.0'}, timeout=60)

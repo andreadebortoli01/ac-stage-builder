@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232a33"/><stop offset="1" stop-color="#14171c"/>
+    </linearGradient>
+    <clipPath id="badge"><rect x="16" y="16" width="480" height="480" rx="96"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="url(#sky)"/>
+  <g clip-path="url(#badge)">
+    <!-- far ridge -->
+    <path d="M16 330 L120 230 L180 270 L260 170 L330 230 L400 150 L496 250 L496 496 L16 496 Z" fill="#2c3540"/>
+    <!-- near hill -->
+    <path d="M16 400 L110 330 L200 360 L300 290 L390 330 L496 280 L496 496 L16 496 Z" fill="#37424f"/>
+    <!-- road: switchbacks climbing to the pass -->
+    <path d="M70 470 C150 455 260 445 300 420 C340 395 230 385 170 365 C110 345 150 320 240 312
+             C330 304 380 290 340 268 C300 246 250 240 268 222 C284 206 330 205 352 176"
+          fill="none" stroke="#14171c" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M70 470 C150 455 260 445 300 420 C340 395 230 385 170 365 C110 345 150 320 240 312
+             C330 304 380 290 340 268 C300 246 250 240 268 222 C284 206 330 205 352 176"
+          fill="none" stroke="#f5b400" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M70 470 C150 455 260 445 300 420 C340 395 230 385 170 365 C110 345 150 320 240 312
+             C330 304 380 290 340 268 C300 246 250 240 268 222 C284 206 330 205 352 176"
+          fill="none" stroke="#14171c" stroke-width="3" stroke-dasharray="14 12" stroke-linecap="round"/>
+  </g>
+  <!-- finish flag at the pass -->
+  <line x1="352" y1="178" x2="352" y2="92" stroke="#e7eaee" stroke-width="7" stroke-linecap="round"/>
+  <g transform="translate(355,92)">
+    <rect width="78" height="52" fill="#e7eaee"/>
+    <g fill="#14171c">
+      <rect x="0" y="0" width="13" height="13"/><rect x="26" y="0" width="13" height="13"/><rect x="52" y="0" width="13" height="13"/>
+      <rect x="13" y="13" width="13" height="13"/><rect x="39" y="13" width="13" height="13"/><rect x="65" y="13" width="13" height="13"/>
+      <rect x="0" y="26" width="13" height="13"/><rect x="26" y="26" width="13" height="13"/><rect x="52" y="26" width="13" height="13"/>
+      <rect x="13" y="39" width="13" height="13"/><rect x="39" y="39" width="13" height="13"/><rect x="65" y="39" width="13" height="13"/>
+    </g>
+  </g>
+  <!-- start point -->
+  <circle cx="70" cy="470" r="17" fill="#2ecc71" stroke="#14171c" stroke-width="5"/>
+</svg>
