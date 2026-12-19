@@ -32,7 +32,8 @@ or from the command line: `python tools/make_stage.py stages/<id>.json`.
 
 A stage is a JSON file in `stages/`: `name`, `waypoints` (the first one is the start), `finish`, and optionally
 `length` (start computed backwards from the finish), `pre`/`post` (extra road before/after), `max_grade`, `widths`,
-`pads` (flat areas such as car parks).
+`pads` (flat areas such as car parks), `extra_roads` (lists of points routed on OSM and built as drivable streets
+with terrain, houses and trees around them, outside the timed course).
 
 ## Tools
 

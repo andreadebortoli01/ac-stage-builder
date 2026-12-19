@@ -144,6 +144,26 @@ def extend(path, metres, at_end=True):
     return p if at_end else p[::-1]
 
 
+# extra roads: streets built around the stage (drivable, with terrain/houses/trees) but not part of the timed course
+EXTRA_WAYS = set(); EXTRA_PTS = np.zeros((0, 2))
+for _er in CFG.get('extra_roads', []):
+    _ep = []
+    for a, b in zip(_er, _er[1:]):
+        seg = shortest(nearest_node(*a), nearest_node(*b)); _ep += seg if not _ep else seg[1:]
+    for a, b in zip(_ep, _ep[1:]): EXTRA_WAYS.add(WNAME[(a, b)][2])
+    _q = np.array([node_xz(n) for n in _ep])
+    for a, b in zip(_q, _q[1:]):
+        k_ = max(1, int(np.linalg.norm(b - a) / 2.0))
+        EXTRA_PTS = np.r_[EXTRA_PTS, a + (b - a) * np.linspace(0, 1, k_, endpoint=False)[:, None]]
+if len(EXTRA_PTS): print('extra roads: %d ways, %.0f m' % (len(EXTRA_WAYS), len(EXTRA_PTS) * 2.0))
+KD_X = cKDTree(EXTRA_PTS) if len(EXTRA_PTS) else None
+
+
+def extra_dist(X, Z):
+    if KD_X is None: return np.full(np.size(X), 1e9)
+    return KD_X.query(np.c_[X, Z])[0]
+
+
 PRE, POST = CFG.get('pre', 300.0), CFG.get('post', 500.0)
 path = extend(path, POST + 80, True)
 path = extend(path, PRE + 80, False)
@@ -249,7 +269,8 @@ def width_for(seg):
             'service': 4.2, 'track': 3.8}.get(t.get('highway'), 5.4)
 W = gaussian_filter1d(np.array([width_for(s) for s in SEG]), 10, mode='nearest')
 HW = W / 2
-CENTRE_LINE = np.array([HWY[s_] in ('primary', 'secondary', 'tertiary') and W[i_] >= 5.6 for i_, s_ in enumerate(SEG)])
+CENTRE_LINE = np.array([(HWY[s_] in ('primary', 'secondary', 'tertiary') and W[i_] >= 5.6) or
+                        (HWY[s_] in ('unclassified', 'residential') and W[i_] >= 5.4) for i_, s_ in enumerate(SEG)])
 
 # elevation profile
 H_raw = dem_h(CX, CZ)
@@ -322,6 +343,16 @@ def road_dist(X, Z):
     dd, k = KD.query(np.c_[X, Z]); return dd, DIDX[k]
 
 
+def near_dist(X, Z):
+    """distance to the course or to any extra road (where scenery is detailed)"""
+    return np.minimum(road_dist(X, Z)[0], extra_dist(X, Z))
+
+
+def scene_bbox(pad):
+    xs = np.r_[CX, EXTRA_PTS[:, 0]]; zs = np.r_[CZ, EXTRA_PTS[:, 1]]
+    return xs.min() - pad, xs.max() + pad, zs.min() - pad, zs.max() + pad
+
+
 # pads: flat areas next to the road (Forcella Mostaccin car park in gravel + asphalt widening at the junction)
 PADS = []
 _pj = None
@@ -352,8 +383,22 @@ def _find_roundabouts():
         if dd[0] > r + 40: continue
         ROUNDABOUTS.append({'c': c, 'r': r, 'h': float(H[ii[0]] + road_y(HW[ii[0]], HW[ii[0]]) - 0.02),
                             'bridge': any(WAYS[w_]['tags'].get('bridge') not in (None, 'no') for w_ in [k_ for k_, w2 in WAYS.items() if w2['tags'].get('junction') in ('roundabout', 'circular') and set(w2['nodes']) & g_])})
-    print('roundabouts near the course', len(ROUNDABOUTS))
+    print('roundabouts near the course', len(ROUNDABOUTS), [(round(float(r_['c'][0])), round(float(r_['c'][1])), round(r_['r'], 1)) for r_ in ROUNDABOUTS])
 _find_roundabouts()
+# each ring is a single (possibly tilted) plane fitted to the course heights around it; the course blends into it
+for _rb in ROUNDABOUTS:
+    _d = np.hypot(CX - _rb['c'][0], CZ - _rb['c'][1]); _m = _d < _rb['r'] + 12
+    if _m.sum() >= 3:
+        A_ = np.c_[CX[_m] - _rb['c'][0], CZ[_m] - _rb['c'][1], np.ones(_m.sum())]
+        coef = np.linalg.lstsq(A_, H[_m], rcond=None)[0]
+        g_ = np.hypot(coef[0], coef[1])
+        if g_ > 0.04: coef[:2] *= 0.04 / g_          # roundabouts are almost flat: max 4 % tilt
+    else:
+        coef = np.array([0.0, 0.0, _rb['h']])
+    _rb['plane'] = coef
+    plane_h = coef[0] * (CX - _rb['c'][0]) + coef[1] * (CZ - _rb['c'][1]) + coef[2]
+    _w = np.clip((_rb['r'] + 22 - _d) / 18.0, 0, 1); _w = _w * _w * (3 - 2 * _w)
+    H = H * (1 - _w) + plane_h * _w
 
 
 def ring_zone(margin=3.5):
@@ -368,8 +413,12 @@ def roundabout_h(X, Z):
     for rb in ROUNDABOUTS:
         d = np.hypot(X - rb['c'][0], Z - rb['c'][1]); sel = d < rb['r'] + 5.5
         if sel.any():
-            dd_, ii_ = road_dist(X[sel], Z[sel])
-            m |= sel; h[sel] = H[ii_] + road_y(HW[ii_], HW[ii_]) - 0.02     # follow the course elevation (sloping roundabouts)
+            cf = rb.get('plane')
+            m |= sel
+            if cf is None:
+                dd_, ii_ = road_dist(X[sel], Z[sel]); h[sel] = H[ii_] + road_y(HW[ii_], HW[ii_]) - 0.02
+            else:
+                h[sel] = cf[0] * (X[sel] - rb['c'][0]) + cf[1] * (Z[sel] - rb['c'][1]) + cf[2] - 0.04
     return m, h
 
 
@@ -919,15 +968,17 @@ def build_terrain(VE):
     ex0, ex1, ez0, ez1 = tin_extent()
     gx, gz = np.meshgrid(np.arange(ex0 + 20, ex1 - 20, 40.0), np.arange(ez0 + 20, ez1 - 20, 40.0))
     P = np.c_[gx.ravel(), gz.ravel()]
-    dd, _ = road_dist(P[:, 0], P[:, 1]); P = P[dd > 290]
+    dd = near_dist(P[:, 0], P[:, 1]); P = P[dd > 290]
     pts.append(P); hs.append(np.full(len(P), np.nan)); kind.append(np.full(len(P), 3))
     # 4) fine grid (12 m, DTM is 10 m) from 50 to 300 m from the course
-    xs = np.arange(CX.min() - 310, CX.max() + 310, 12.0); zs = np.arange(CZ.min() - 310, CZ.max() + 310, 12.0)
+    bx0, bx1, bz0, bz1 = scene_bbox(310)
+    xs = np.arange(bx0, bx1, 12.0); zs = np.arange(bz0, bz1, 12.0)
     gx, gz = np.meshgrid(xs, zs); P = np.c_[gx.ravel(), gz.ravel()]
-    dd, _ = road_dist(P[:, 0], P[:, 1]); P = P[(dd < 300) & (dd > 50)]
+    dd, _ = road_dist(P[:, 0], P[:, 1]); dn = np.minimum(dd, extra_dist(P[:, 0], P[:, 1]))
+    P = P[(dn < 300) & (dd > 50)]
     pts.append(P); hs.append(np.full(len(P), np.nan)); kind.append(np.full(len(P), 3))
     for rb in ROUNDABOUTS:      # dense rings of ground points around each roundabout (no big triangles over the ring)
-        for rr in (rb['r'] - 4.6, rb['r'] + 4.2, rb['r'] + 6.0, rb['r'] + 9.0):
+        for rr in (rb['r'] - 4.6, rb['r'] - 3.55, rb['r'] + 3.55, rb['r'] + 4.2, rb['r'] + 6.0, rb['r'] + 9.0):
             if rr < 1: continue
             a_ = np.linspace(0, 2 * np.pi, max(16, int(2 * np.pi * rr / 1.5)), endpoint=False)
             pts.append(np.c_[rb['c'][0] + np.cos(a_) * rr, rb['c'][1] + np.sin(a_) * rr]); hs.append(np.full(len(a_), np.nan)); kind.append(np.full(len(a_), 4))
@@ -939,7 +990,7 @@ def build_terrain(VE):
     # drop non-edge points that fall within road band (+ margin) of any road part
     dd, ii = road_dist(P[:, 0], P[:, 1])
     band = np.maximum(HW[ii] + VERGE, 0)
-    keep = (K == 1) | (dd > band + 0.5)
+    keep = (K == 1) | (K == 4) | (dd > band + 0.5)       # ring ground points stay (the course arc along a ring is not built)
     # grid points too close to the corridor rings
     keep &= ~((K == 3) & (dd < 48))
     P, Hh, K, dd, ii = P[keep], Hh[keep], K[keep], dd[keep], ii[keep]
@@ -973,6 +1024,16 @@ def build_terrain(VE):
             href = np.where(rm_, rh_, H[iir] + road_y(HW[iir], HW[iir])) - 0.12
             t_ = np.clip((d[near] - (rb['r'] + 5.0)) / 14.0, 0, 1)
             hv = Hh[nk]; hv[near] = href * (1 - t_) + hv[near] * t_; Hh[nk] = hv
+    for rb in ROUNDABOUTS:      # earth fill under / around each ring (raise only): a ring never floats over a void
+        cf = rb.get('plane')
+        if cf is None: continue
+        nk = K != 1
+        d = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
+        m_ = nk & (d < rb['r'] + 40)
+        if not m_.any(): continue
+        ph = cf[0] * (P[m_, 0] - rb['c'][0]) + cf[1] * (P[m_, 1] - rb['c'][1]) + cf[2] - 0.04
+        fill = ph - 0.30 - 0.55 * np.maximum(d[m_] - rb['r'] - 4.2, 0)
+        Hh[m_] = np.maximum(Hh[m_], fill)
     # the ground must never poke through the road (AC crashes if an AI ray hits grass instead of asphalt)
     near_r = (dd < HW[ii] + VERGE + 3.0) & (K != 1)
     cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii], 1.5, 0.25)
@@ -996,17 +1057,19 @@ def build_terrain(VE):
         cd, ci = road_dist(q[:, 0], q[:, 1])
         sd = np.sign((q[:, 0] - CX[ci]) * LEFT[ci, 0] + (q[:, 1] - CZ[ci]) * LEFT[ci, 1])
         band = np.where(sd >= 0, side_offset(HW + VERGE, 1)[ci], side_offset(HW + VERGE, -1)[ci])
-        return cd < (band - 0.12)
+        return (cd < (band - 0.12)) & ~BRIDGE_D[ci]        # under a bridge deck the valley floor stays
     # a triangle is removed if its centre or any edge midpoint lies on the carriageway (long triangles spanning the road)
     tp2 = P[tri]
     inside = _in_band(c)
     for a_, b_ in ((0, 1), (1, 2), (2, 0)):
         inside |= _in_band((tp2[:, a_] + tp2[:, b_]) / 2)
     for rb in ROUNDABOUTS:
-        inside &= np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > rb['r'] + 4.5
-        for q in [c] + [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
+        inside &= np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > rb['r'] + 7.0
+        dq = np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1])
+        inside |= (dq > rb['r'] - 3.5) & (dq < rb['r'] + 3.5)           # the ring carriageway covers it
+        for q in [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
             dq = np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1])
-            inside |= (dq > rb['r'] - 3.6) & (dq < rb['r'] + 3.6)       # the ring carriageway covers it
+            inside |= (dq > rb['r'] - 3.0) & (dq < rb['r'] + 3.0)       # long slivers across the ring
     tri = tri[~inside]
     # remove slivers spanning both sides of road (long edges over road)
     P3 = np.c_[P[:, 0], Hh, P[:, 1]]
@@ -1094,11 +1157,12 @@ def build_trees(LU):
     items = []   # (x, z, h, slot, kind)  slot: 0 oak 1 robinia 2 poplar 3 cypress ; kind 0 tree 1 bush
     ex0, ex1, ez0, ez1 = tin_extent()
     for spacing, rmin, rmax in ((4.5, 0, 120), (7.5, 120, 380), (16.0, 380, 1100)):
-        xs = np.arange(max(CX.min() - rmax, ex0), min(CX.max() + rmax, ex1), spacing)
-        zs = np.arange(max(CZ.min() - rmax, ez0), min(CZ.max() + rmax, ez1), spacing)
+        bx0, bx1, bz0, bz1 = scene_bbox(rmax)
+        xs = np.arange(max(bx0, ex0), min(bx1, ex1), spacing)
+        zs = np.arange(max(bz0, ez0), min(bz1, ez1), spacing)
         gx, gz = np.meshgrid(xs, zs); gx = gx.ravel() + rng.uniform(-0.45, 0.45, gx.size) * spacing; gz = gz.ravel() + rng.uniform(-0.45, 0.45, gz.size) * spacing
-        dd, ii = road_dist(gx, gz)
-        m = (dd >= rmin) & (dd < rmax) & (dd > HW[ii] + VERGE + 2.2)
+        dd, ii = road_dist(gx, gz); dn = np.minimum(dd, extra_dist(gx, gz))
+        m = (dn >= rmin) & (dn < rmax) & (dd > HW[ii] + VERGE + 2.2) & (extra_dist(gx, gz) > 6.0)
         lu = lu_at(LU, gx, gz)
         f = m & (lu == 1)
         iso = m & (lu != 1) & (lu != 2) & (lu != 4) & (rng.random(gx.size) < 0.045 * (spacing / 4.5) ** 2 * 0.5)
@@ -1221,8 +1285,7 @@ def build_vines(LU):
         if len(ns) < 4: continue
         poly = np.array([node_xz(n) for n in ns])
         cen = poly.mean(0)
-        dd, _ = road_dist([cen[0]], [cen[1]])
-        if dd[0] > 600: continue
+        if near_dist([cen[0]], [cen[1]])[0] > 600: continue
         # rows follow the contour lines on slopes (girapoggio), else the long axis of the plot
         e = 8.0
         gx = (dem_h([cen[0] + e], [cen[1]]) - dem_h([cen[0] - e], [cen[1]]))[0] / (2 * e)
@@ -1310,6 +1373,14 @@ def build_roundabout_islands():
         I = orient_up(Pr_.reshape(-1, 3), strip_tris(nr + 1, 3))
         P_ = Pr_.reshape(-1, 3)
         add_node('1ROAD_RING_%d' % k_, P_, vnormals(P_, I), np.c_[P_[:, 0] / 5, P_[:, 2] / 5], I, 'road_apex')
+        for rl_, nm_ in ((rb['r'] + 3.2, 'O'), (max(rb['r'] - 3.2, 0.8), 'I')):     # white edge lines on the ring
+            Lp = []
+            for w_ in (-0.075, 0.075):
+                pts = np.c_[rb['c'][0] + np.cos(ar) * (rl_ + w_), rb['c'][1] + np.sin(ar) * (rl_ + w_)]
+                Lp.append(np.c_[pts[:, 0], roundabout_h(pts[:, 0], pts[:, 1])[1] - 0.02 + 0.03, pts[:, 1]])
+            PL = np.stack(Lp, 1).reshape(-1, 3); IL = orient_up(PL, strip_tris(nr + 1, 2))
+            NODES_OUT.append(kn5.Node('RING_LINE_%s_%d' % (nm_, k_), mesh=kn5.Mesh(PL, np.tile([0, 1, 0], (len(PL), 1)),
+                             np.c_[np.repeat(ar * rl_ / 2, 2), np.tile([0, 1], nr + 1)], IL, 'line', cast_shadows=False)))
         top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 0.6, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
         Pk_ = np.r_[top_, bot_ + outw_ * 0.4]; Ik_ = []
         for j in range(nr): Ik_ += [j, j + 1, nr + 1 + j + 1, j, nr + 1 + j + 1, nr + 1 + j]
@@ -1647,7 +1718,7 @@ FACADES = [((232, 216, 184), (62, 92, 58)), ((228, 192, 132), (104, 72, 46)), ((
 RUSTIC = [(196, 168, 140), (170, 168, 160)]
 
 
-def tex_facade(wall, shutter, seed, rustic=False):
+def tex_facade(wall, shutter, seed, rustic=False, garage=False):
     """1024x1024: top half = upper-floor pair of modules, bottom half = ground floor (window + door). 1 module = 3.2 m x 2.9 m"""
     S_ = 1024
     n = fft_noise(S_, 1.1, seed) * 0.35 + fft_noise(S_, 0.3, seed + 50) * 0.15
@@ -1672,7 +1743,12 @@ def tex_facade(wall, shutter, seed, rustic=False):
             for k in range(y0 + 6, y1, 11): img[k:k + 3, sx + 4:sx + 50] = np.array(shutter) * 0.72
     if not rustic:
         for x in (256, 768): window(x, 0)
-        window(256, 512)
+        if not garage: window(256, 512)
+        if garage:   # ground floor: roll-up garage door instead of the window
+            gx0, gx1, gy0 = 256 - 150, 256 + 150, 512 + 175
+            img[gy0 - 18:1024, gx0 - 18:gx1 + 18] = (196, 192, 184)
+            img[gy0:1024, gx0:gx1] = (150, 150, 146)
+            for k in range(gy0 + 6, 1024, 16): img[k:k + 4, gx0:gx1] = (120, 120, 116)
         # front door with stone frame
         x0, x1, y0, y1 = 768 - 70, 768 + 70, 512 + 150, 1024
         img[y0 - 22:y1, x0 - 22:x1 + 22] = (200, 196, 186)
@@ -1718,7 +1794,7 @@ def build_buildings():
         if len(ns) < 4 or ns[0] != ns[-1]: continue
         poly = np.array([node_xz(n) for n in ns[:-1]])
         cen = poly.mean(0)
-        dd, ii = road_dist([cen[0]], [cen[1]])
+        dd = near_dist([cen[0]], [cen[1]])
         if dd[0] > 450: continue
         dense = np.concatenate([a_ + (b_ - a_) * np.linspace(0, 1, max(2, int(np.linalg.norm(b_ - a_) / 0.5)), endpoint=False)[:, None]
                                 for a_, b_ in zip(poly, np.roll(poly, -1, 0))])
@@ -1737,7 +1813,7 @@ def build_buildings():
         if sgn < 0: poly = poly[::-1]          # so that (dz, 0, -dx) of each edge points OUT of the building
         n = len(poly)
         if rustic: fkey = 'rustic%d' % (int(wid) % len(RUSTIC))
-        else: fkey = 'facade%d' % (int(wid) % len(FACADES))
+        else: fkey = ('facadeg%d' if hr.random() < 0.3 else 'facade%d') % (int(wid) % len(FACADES))
         near = dd[0] < 45
         # walls: plinth (y0..ybase+0.4) + facade (ybase..yt)
         for k in range(n):
@@ -1768,11 +1844,57 @@ def build_buildings():
             if (rcd < HW[rci] + VERGE).any(): rect_ok = False
         pitch = 0.42 if not rustic else 0.26
         ov = 0.55 if not rustic else 0.35
+        def box(key, cen_, du, dv, h0, h1, hu, hv):
+            cs = [cen_ + du * a * hu + dv * b * hv for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            Pb = np.array([q_ + [0, h0, 0] for q_ in cs] + [q_ + [0, h1, 0] for q_ in cs]); Ib = []
+            for f_ in range(4): a_, b_ = f_, (f_ + 1) % 4; Ib += [a_, b_, 4 + b_, a_, 4 + b_, 4 + a_]
+            Ib += [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]      # top and bottom (balconies are seen from below)
+            tri_ = np.array(Ib).reshape(-1, 3); Ib = facing(Pb, np.array(Ib), Pb[tri_].mean(1) - (cen_ + [0, (h0 + h1) / 2, 0]))
+            put(key, Pb, vnormals(Pb, Ib), np.c_[Pb[:, 0] * 0.3, Pb[:, 1] * 0.3], Ib)
+        hip = rect_ok and not rustic and ha > hb * 1.05 and hr.random() < 0.5
         if rect_ok:
             A_, B_ = ha + ov * 0.6, hb + ov
             ridge = yt + pitch * hb; eave = yt - pitch * (B_ - hb)
             q = lambda u, v, y: c3 + e3 * u + n3 * v + np.array([0, y, 0])
+            rl = max(A_ - B_, 0.3) if hip else A_
             for side in (1, -1):
+                gc = (q(-A_, side * B_, 0) + q(A_, side * B_, 0)) / 2
+                box(('gutter', False), gc, e3, n3, eave - 0.14, eave - 0.02, A_, 0.07)
+                for end in (1, -1):
+                    pc = q(end * (ha - 0.12), side * (hb + 0.07), 0)
+                    box(('gutter', False), pc, e3, n3, ybase - 0.1, eave - 0.1, 0.05, 0.05)
+            if hip:
+                for side in (1, -1):
+                    P = [q(-A_, side * B_, eave), q(A_, side * B_, eave), q(rl, 0, ridge), q(-rl, 0, ridge)]
+                    nn = n3 * side * pitch + np.array([0, 1.0, 0]); nn /= np.linalg.norm(nn)
+                    I = facing(np.array(P), np.array([0, 1, 2, 0, 2, 3]), nn)
+                    put(('roof', False), P, [nn] * 4, [(0, 1), (2 * A_ / 3, 1), (rl / 1.5 + A_ / 3, 0), (A_ / 3 - rl / 1.5, 0)], I)
+                for end in (1, -1):
+                    P = [q(end * A_, -B_, eave), q(end * A_, B_, eave), q(end * rl, 0, ridge)]
+                    nn = e3 * end * pitch + np.array([0, 1.0, 0]); nn /= np.linalg.norm(nn)
+                    I = facing(np.array(P), np.array([0, 1, 2]), nn)
+                    put(('roof', False), P, [nn] * 3, [(0, 1), (2 * B_ / 3, 1), (B_ / 3, 0)], I)
+            if not rustic and levels >= 2 and ha > 3.5 and hr.random() < 0.55:
+                side = 1 if hr.random() < 0.5 else -1
+                bw = min(2.4, ha * 0.45); by = ybase + floor_h - 0.05
+                bc = q(hr.uniform(-ha + bw + 0.3, ha - bw - 0.3), side * (hb + 0.55), 0)
+                box(('plinth', False), bc, e3, n3, by - 0.18, by, bw, 0.55)
+                bd = 0.06 * side                     # slab starts 6 cm inside the wall: no gap
+                masonry = hr.random() < 0.5
+                # parapet: front + two sides; masonry wall or metal railing with a solid handrail
+                for cen_p, du_, hu_, dv_, hv_ in ((bc + n3 * side * 0.49, e3, bw, n3, 0.06),
+                                                   (bc - e3 * (bw - 0.06) - n3 * bd, n3, 0.55, e3, 0.06),
+                                                   (bc + e3 * (bw - 0.06) - n3 * bd, n3, 0.55, e3, 0.06)):
+                    if masonry:
+                        box(('plinth', False), cen_p, du_, dv_, by, by + 1.0, hu_, hv_)
+                    else:
+                        box(('plinth', False), cen_p, du_, dv_, by + 0.93, by + 1.03, hu_, 0.04)
+                        a0 = cen_p - du_ * hu_; a1 = cen_p + du_ * hu_; L_ = 2 * hu_
+                        Pq = np.array([a0 + [0, by, 0], a1 + [0, by, 0], a1 + [0, by + 0.95, 0], a0 + [0, by + 0.95, 0]])
+                        nq = np.cross(a1 - a0, [0, 1, 0]); nq = nq / (np.linalg.norm(nq) + 1e-9)
+                        put(('railing', False), np.r_[Pq, Pq], [nq] * 4 + [-nq] * 4, [(0, 1), (L_ / 1.6, 1), (L_ / 1.6, 0), (0, 0)] * 2,
+                            np.r_[facing(Pq, np.array([0, 1, 2, 0, 2, 3]), nq), facing(Pq, np.array([0, 1, 2, 0, 2, 3]), -nq) + 4])
+            for side in ((1, -1) if not hip else ()):
                 P = [q(-A_, side * B_, eave), q(A_, side * B_, eave), q(A_, 0, ridge), q(-A_, 0, ridge)]
                 slope = math.hypot(B_, ridge - eave)
                 UV = [(0, slope / 3), (2 * A_ / 3, slope / 3), (2 * A_ / 3, 0), (0, 0)]
@@ -1783,7 +1905,7 @@ def build_buildings():
                 Pu = np.array(P) - np.array([0, 0.10, 0])
                 I2 = facing(Pu, np.array([0, 1, 2, 0, 2, 3]), -nn)
                 put(('plinth', False), Pu, [-nn] * 4, [(0, 0)] * 4, I2)
-            for end in (1, -1):    # gable triangles
+            for end in ((1, -1) if not hip else ()):    # gable triangles
                 P = [q(end * ha, -hb, yt - 0.02), q(end * ha, hb, yt - 0.02), q(end * ha, 0, ridge)]
                 nn = e3 * end
                 I = facing(np.array(P), np.array([0, 1, 2]), nn)
@@ -1890,16 +2012,16 @@ def build_guardrails():
 
 # ============================================================== side roads (junctions)
 def build_side_roads():
-    mb = MB(); cnt = 0
+    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB()}; cnt = 0
     course_ways = set(names0[s][2] for s in SEG)
     for wid, w in WAYS.items():
         t = w['tags']
-        if t.get('highway') not in ROADT or wid in course_ways: continue
+        if t.get('highway') not in ROADT or (wid in course_ways and wid not in EXTRA_WAYS): continue
         ns = [n for n in w['nodes'] if n in NODES]
         if len(ns) < 2: continue
         pts = np.array([node_xz(n) for n in ns])
         dd, _ = road_dist(pts[:, 0], pts[:, 1])
-        if dd.min() > 200: continue
+        if dd.min() > 200 and (wid not in EXTRA_WAYS and extra_dist(pts[:, 0], pts[:, 1]).min() > 120): continue
         # resample 2 m
         L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
         if L[-1] < 4: continue
@@ -1910,7 +2032,11 @@ def build_side_roads():
         if rb_way and ROUNDABOUTS: continue        # rings near the course are built whole in build_roundabout_islands
         wdt = 3.5 if rb_way else {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5,
                                   'living_street': 2.3, 'service': 2.0, 'track': 1.7}.get(t['highway'], 2.3)
-        ok = (dd > HW[ii] + VERGE * 0.3) & (dd < 220)
+        de = extra_dist(q[:, 0], q[:, 1])
+        ok = (dd > HW[ii] + VERGE * 0.3) & ((dd < 220) | (de < (400 if wid in EXTRA_WAYS else 120)))
+        if wid in course_ways: ok &= de < 30          # a course road reused by an extra road: only along that road
+        for rb in ROUNDABOUTS:
+            ok &= np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > rb['r'] + 3.0
         tg = np.gradient(q, axis=0); tg /= (np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9)
         lf = np.c_[tg[:, 1], -tg[:, 0]]
         k = 0
@@ -1940,11 +2066,15 @@ def build_side_roads():
                 I = []
                 for j in range(n - 1): I += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
                 I = orient_up(P, np.array(I))
+                mname = ('road_centre' if (t['highway'] in ('primary', 'secondary', 'tertiary') or wdt >= 3.0) and not rb_way
+                         else 'road_edge' if wdt >= 2.5 or rb_way else 'road_side')
+                mb = MBS[mname]
                 mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
                 if mb.nv > 50000:
-                    NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh('road_side'))); cnt += 1; mb = MB()
+                    NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
             k = e + 1
-    if mb.nv: NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh('road_side')))
+    for mname, mb in MBS.items():
+        if mb.nv: NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1
 
 
 # ============================================================== stage furniture
@@ -2249,6 +2379,13 @@ def main():
     TEX['rock.dds'] = tex_rock(); mat('rock', 'rock.dds', ksAmbient=0.42, ksDiffuse=0.45, ksSpecular=0.05)
     for k, (wc, sc_) in enumerate(FACADES):
         TEX['facade%d.dds' % k] = tex_facade(wc, sc_, 100 + k); mat('facade%d' % k, 'facade%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
+        TEX['facadeg%d.dds' % k] = tex_facade(wc, sc_, 100 + k, garage=True); mat('facadeg%d' % k, 'facadeg%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
+    TEX['gutter.dds'] = dds.solid((118, 98, 78)); mat('gutter', 'gutter.dds', ksAmbient=0.4, ksDiffuse=0.45, ksSpecular=0.3, ksSpecularEXP=30.0)
+    rl_ = np.zeros((128, 256, 4), np.uint8); rl_[..., :3] = (40, 42, 44)
+    rl_[:10, :, 3] = 255; rl_[-8:, :, 3] = 255
+    for xb in range(0, 256, 16): rl_[:, xb:xb + 6, 3] = 255
+    TEX['railing.dds'] = dds.encode(rl_, alpha_coverage=0.55)
+    mat('railing', 'railing.dds', shader='ksPerPixelAT', at=True, ksAmbient=0.4, ksDiffuse=0.4, ksAlphaRef=0.5)
     for k, wc in enumerate(RUSTIC):
         TEX['rustic%d.dds' % k] = tex_facade(wc, (0, 0, 0), 200 + k, rustic=True); mat('rustic%d' % k, 'rustic%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
     mat('plinth', 'plinth.dds', ksAmbient=0.42, ksDiffuse=0.45)

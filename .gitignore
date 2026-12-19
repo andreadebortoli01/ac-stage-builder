@@ -21,3 +21,7 @@ tools/preview.py
 tools/kn5_to_obj.py
 tools/convert_punto.py
 third_party_mods/
+
+# third-party mod archives
+*.rar
+*.7z
