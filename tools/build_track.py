@@ -8,6 +8,7 @@ from scipy.interpolate import RegularGridInterpolator, LinearNDInterpolator
 from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
 sys.path.insert(0, os.path.dirname(__file__))
 import kn5, dds, pacenotes, struct, io
+import textures
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 _cfgp = next((a for a in sys.argv[1:] if a.endswith('.json')), os.environ.get('STAGE', os.path.join(ROOT, 'stages', 'mostaccin.json')))
@@ -425,6 +426,11 @@ def roundabout_h(X, Z):
     """(mask, height) for points belonging to a roundabout area"""
     X = np.atleast_1d(X); Z = np.atleast_1d(Z); m = np.zeros(len(X), bool); h = np.zeros(len(X))
     for rb in ROUNDABOUTS:
+        pk = rb.get('pkg')
+        if pk is not None:          # roundabout package: asphalt (+0.5 m) and its height field
+            s_, inb = _pkg_sample(pk, 'sdf', X, Z); sel = inb & (s_ < 0.5)
+            if sel.any(): m |= sel; h[sel] = _pkg_sample(pk, 'h', X[sel], Z[sel])[0]
+            continue
         d = np.hypot(X - rb['c'][0], Z - rb['c'][1]); sel = d < rb['r'] + 5.5
         if sel.any():
             cf = rb.get('plane')
@@ -466,11 +472,14 @@ def colorize(n, c0, c1):
 
 
 def tex_asphalt(lines='edge'):
-    Wd, Hd = 512, 1024          # u across road, v along 12 m
-    n1 = fft_noise(1024, 1.2, 1)[:Hd, :Wd]; n2 = fft_noise(1024, 0.3, 2)[:Hd, :Wd]
+    dt = textures.detail('asphalt', (1024, 2048), (2, 4), 0.9) if PHOTO else None
+    Wd, Hd = (1024, 2048) if dt is not None else (512, 1024)          # u across road, v along 12 m
+    k_ = Wd / 512
+    n1 = fft_noise(Hd, 1.2, 1)[:Hd, :Wd]; n2 = fft_noise(Hd, 0.3, 2)[:Hd, :Wd]
     base = 78 + n1 * 7 + n2 * 9
     # aggregate speckles
-    sp = np.random.default_rng(3).random((Hd, Wd)); base += (sp > 0.985) * 35 - (sp < 0.01) * 25
+    if dt is None:
+        sp = np.random.default_rng(3).random((Hd, Wd)); base += (sp > 0.985) * 35 - (sp < 0.01) * 25
     # wheel-track polishing (darker in the two lanes)
     u = np.linspace(0, 1, Wd)[None, :]
     polish = np.exp(-((u - 0.27) / 0.07) ** 2) + np.exp(-((u - 0.73) / 0.07) ** 2)
@@ -480,30 +489,49 @@ def tex_asphalt(lines='edge'):
     rr = np.random.default_rng(5)
     yy, xx = np.mgrid[0:Hd, 0:Wd]
     for _ in range(3):
-        cx_, cy_, rx, ry = rr.uniform(60, 450), rr.uniform(0, Hd), rr.uniform(30, 90), rr.uniform(40, 160)
+        cx_, cy_, rx, ry = rr.uniform(60, 450) * k_, rr.uniform(0, Hd), rr.uniform(30, 90) * k_, rr.uniform(40, 160) * k_
         m = ((xx - cx_) / rx) ** 2 + ((yy - cy_) / ry) ** 2 < 1
         img[m] *= rr.uniform(0.82, 0.92)
+    if dt is not None: img = img * dt
     line_c = np.array([215, 215, 205])
     e0, e1 = 0.012, 0.035   # edge line in u
     for a, b in ((e0, e1), (1 - e1, 1 - e0)):
         m = (u >= a) & (u <= b)
         mm_ = np.repeat(m, Hd, 0)
-        wear = (fft_noise(1024, 0.8, 7)[:Hd, :Wd] > -0.9)
+        wear = (fft_noise(Hd, 0.8, 7)[:Hd, :Wd] > -0.9)
         img[mm_ & wear] = line_c * (0.9 + 0.1 * np.random.default_rng(9).random(((mm_ & wear).sum(), 1)))
     if lines == 'centre':
         v = np.linspace(0, 12, Hd)[:, None]
         m = (np.abs(u - 0.5) < 0.011) & (v < 4.5)
-        wear = (fft_noise(1024, 0.8, 8)[:Hd, :Wd] > -1.0)
+        wear = (fft_noise(Hd, 0.8, 8)[:Hd, :Wd] > -1.0)
         img[m & wear] = line_c
     img = np.clip(img, 0, 255).astype(np.uint8)
     return dds.encode(img)
 
 
-def tex_tileable(c0, c1, beta=1.0, seed=0, size=1024, extra=None):
+PHOTO = CFG.get('photo_textures', True)      # CC0 photo detail from ambientCG (tools/textures.py), procedural if offline
+
+
+def tex_tileable(c0, c1, beta=1.0, seed=0, size=1024, extra=None, photo=None):
+    """procedural colour field; photo=(slot, (reps_u, reps_v), strength) multiplies in the detail of a photo texture"""
     n = fft_noise(size, min(beta, 0.85), seed) * 0.55 + fft_noise(size, 0.4, seed + 1) * 0.45
     img = colorize(n, c0, c1)
-    if extra is not None: img = extra(img, size)
+    if extra is not None and not (photo and PHOTO and textures.load(photo[0]) is not None): img = extra(img, size)
+    if photo and PHOTO:
+        dt = textures.detail(photo[0], (size, size), photo[1], photo[2])
+        if dt is not None: img = img * dt
     return dds.encode(np.clip(img, 0, 255).astype(np.uint8))
+
+
+def tex_normal(slot, size, reps, strength=1.0):
+    """normal-map texture name for a photo slot (registered in TEX), or None -> plain ksPerPixel"""
+    if not PHOTO: return None
+    name = '%s_nm_%d_%dx%d.dds' % (slot, size, reps[0], reps[1])
+    if name not in TEX:
+        nm = textures.normal(slot, (size, size) if np.isscalar(size) else size, reps, strength)
+        if nm is None: return None
+        TEX[name] = dds.encode(nm)
+    return name
 
 
 def grass_extra(img, size):
@@ -626,6 +654,8 @@ def tex_rock():
     img[cracks] *= 0.55
     moss = np.clip(fft_noise(S_, 1.4, 74) - 0.9, 0, 1)[..., None]
     img = img * (1 - moss * 0.6) + np.array([70, 92, 45]) * moss * 0.6
+    dt = textures.detail('rock', (S_, S_), (2, 2), 0.8) if PHOTO else None
+    if dt is not None: img = img * dt
     return dds.encode(np.clip(img, 0, 255).astype(np.uint8))
 
 
@@ -809,10 +839,12 @@ MATS = {}
 TEX = {}
 
 
-def mat(name, tex, shader='ksPerPixel', at=False, blend=0, **props):
+def mat(name, tex, shader='ksPerPixel', at=False, blend=0, normal=None, **props):
     p = {'ksAmbient': 0.45, 'ksDiffuse': 0.45, 'ksSpecular': 0.0, 'ksSpecularEXP': 10.0, 'ksEmissive': (0, 0, 0), 'ksAlphaRef': 0.0}
     p.update(props)
-    MATS[name] = kn5.Material(name, shader, p, {'txDiffuse': tex}, blend=blend, alphatest=at)
+    tx = {'txDiffuse': tex}
+    if normal and shader == 'ksPerPixel': shader = 'ksPerPixelNM'; tx['txNormal'] = normal
+    MATS[name] = kn5.Material(name, shader, p, tx, blend=blend, alphatest=at)
 
 
 def add_node(name, P, N, UV, I, material, **kw):
@@ -849,8 +881,7 @@ def build_road():
     apex = FOLDED[seg] | FOLDED[np.minimum(seg + 1, NS - 1)]
     apex &= ~ring_zone(30.0)[seg]        # arms of a roundabout keep their painted edge lines
     mats_ = np.where(apex, 'road_apex', np.where(centre[seg], 'road_centre', 'road_edge'))
-    RZ = ring_zone(3.0)
-    inring = RZ[seg] & RZ[np.minimum(seg + 1, NS - 1)]
+    inring = COVERED[seg] | COVERED[np.minimum(seg + 1, NS - 1)]       # replaced by the roundabout package
     mats_ = np.where(inring, 'skip', mats_)
     cnt = 0
     for mname in ('road_centre', 'road_edge', 'road_apex'):   # 'skip' (inside rings) is not built
@@ -875,7 +906,7 @@ def build_road():
             dy = road_y(HW, HW) - np.array([0.0, 0.03, 0.10])[j]
             rows.append(unfold(np.c_[CX + LEFT[:, 0] * oc, H + dy, CZ + LEFT[:, 1] * oc], T))
         Pv = np.stack(rows, 1)
-        RZv = ring_zone(5.0)
+        RZv = COVERED.copy()
         if RZv.any():   # inside a roundabout the verge is collapsed onto the road edge (hidden under the ring)
             Pv[RZv, 0] = Pv[RZv, 0] - np.array([0, 0.5, 0]); Pv[RZv, 1] = Pv[RZv, 0]; Pv[RZv, 2] = Pv[RZv, 0]
         VE[side] = Pv[:, -1]
@@ -993,10 +1024,19 @@ def build_terrain(VE):
     P = P[(dn < 300) & (dd > 50)]
     pts.append(P); hs.append(np.full(len(P), np.nan)); kind.append(np.full(len(P), 3))
     for rb in ROUNDABOUTS:      # dense rings of ground points around each roundabout (no big triangles over the ring)
-        for rr in (rb['r'] - 4.6, rb['r'] - 3.55, rb['r'] + 3.55, rb['r'] + 4.2, rb['r'] + 6.0, rb['r'] + 9.0):
+        pk = rb.get('pkg')
+        for rr in ((rb['r'] - 4.6, rb['r'] - 3.55) if pk is not None else (rb['r'] - 4.6, rb['r'] - 3.55, rb['r'] + 3.55, rb['r'] + 4.2, rb['r'] + 6.0, rb['r'] + 9.0)):
             if rr < 1: continue
             a_ = np.linspace(0, 2 * np.pi, max(16, int(2 * np.pi * rr / 1.5)), endpoint=False)
             pts.append(np.c_[rb['c'][0] + np.cos(a_) * rr, rb['c'][1] + np.sin(a_) * rr]); hs.append(np.full(len(a_), np.nan)); kind.append(np.full(len(a_), 4))
+        if pk is not None:          # ground rings following the package outline (arms and fillets included)
+            import contourpy
+            cg_ = contourpy.contour_generator(pk['xs'], pk['zs'], pk['sdf'])
+            for lev in (0.4, 1.5, 4.0, 8.0):
+                for l_ in cg_.lines(lev):
+                    if len(l_) < 3: continue
+                    q_ = _resample(np.asarray(l_), 1.5)[0]
+                    pts.append(q_); hs.append(np.full(len(q_), np.nan)); kind.append(np.full(len(q_), 4))
     P = np.concatenate(pts); Hh = np.concatenate(hs); K = np.concatenate(kind)
     if BRIDGE_D.any():   # no verge-edge / corridor points along bridges: the valley stays under the deck
         dd_b, ii_b = road_dist(P[:, 0], P[:, 1])
@@ -1005,7 +1045,7 @@ def build_terrain(VE):
     # drop non-edge points that fall within road band (+ margin) of any road part
     dd, ii = road_dist(P[:, 0], P[:, 1])
     band = np.maximum(HW[ii] + VERGE, 0)
-    keep = (K == 1) | (K == 4) | (dd > band + 0.5)       # ring ground points stay (the course arc along a ring is not built)
+    keep = (K == 1) | (K == 4) | (dd > band + 0.5) | COVERED[ii]      # ring ground points stay (the course is not built there)
     # grid points too close to the corridor rings
     keep &= ~((K == 3) & (dd < 48))
     P, Hh, K, dd, ii = P[keep], Hh[keep], K[keep], dd[keep], ii[keep]
@@ -1055,7 +1095,13 @@ def build_terrain(VE):
     for rb in ROUNDABOUTS: _nr |= np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1]) < rb['r'] + 12
     cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii] & ~_nr, 1.5, 0.25)
     Hh = np.where(near_r, np.minimum(Hh, cap), Hh)
+    if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # ground under / around the packages
+        sp_ = pkg_sdf(P[:, 0], P[:, 1]); m_ = (sp_ < 8.0) & (K != 1)
+        if m_.any():
+            hp_ = pkg_h(P[m_, 0], P[m_, 1])
+            Hh[m_] = np.minimum(Hh[m_], hp_ - 0.25 + 0.4 * np.maximum(sp_[m_] - 1.0, 0))
     for rb in ROUNDABOUTS:
+        if rb.get('pkg') is not None: continue
         dr_ = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
         m_ = (dr_ < rb['r'] + 4.5) & (K != 1)
         if m_.any():
@@ -1074,13 +1120,19 @@ def build_terrain(VE):
         cd, ci = road_dist(q[:, 0], q[:, 1])
         sd = np.sign((q[:, 0] - CX[ci]) * LEFT[ci, 0] + (q[:, 1] - CZ[ci]) * LEFT[ci, 1])
         band = np.where(sd >= 0, side_offset(HW + VERGE, 1)[ci], side_offset(HW + VERGE, -1)[ci])
-        return (cd < (band - 0.12)) & ~BRIDGE_D[ci]        # under a bridge deck the valley floor stays
+        return (cd < (band - 0.12)) & ~BRIDGE_D[ci] & ~COVERED[ci]     # under a bridge deck the valley floor stays
     # a triangle is removed if its centre or any edge midpoint lies on the carriageway (long triangles spanning the road)
     tp2 = P[tri]
     inside = _in_band(c)
     for a_, b_ in ((0, 1), (1, 2), (2, 0)):
         inside |= _in_band((tp2[:, a_] + tp2[:, b_]) / 2)
     for rb in ROUNDABOUTS:
+        if rb.get('pkg') is not None:           # the package asphalt covers it (island excluded)
+            Ri_ = rb['pkg']['Ri']
+            inside |= (pkg_sdf(c[:, 0], c[:, 1]) < -0.05) & (np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > Ri_)
+            for q in [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
+                inside |= (pkg_sdf(q[:, 0], q[:, 1]) < -0.3) & (np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > Ri_ + 0.3)
+            continue
         inside &= np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > rb['r'] + 7.0
         dq = np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1])
         inside |= (dq > rb['r'] - 3.5) & (dq < rb['r'] + 3.5)           # the ring carriageway covers it
@@ -1411,98 +1463,321 @@ def build_pads():
     print('pads', len(PADS))
 
 
-def build_roundabout_islands():
+# ============================================================== roundabout packages
+# A roundabout is built as one piece: ring + arms with curved fillets (one signed-distance field), island, painted
+# splitter islands, give-way and centre lines, edge lines that follow the fillets. The course and the side roads are cut
+# at the end of each arm (E) and join it there at the same height.
+RB_LA_COURSE, RB_LA_SIDE, RB_FILLET, RB_RES = 14.0, 12.0, 5.0, 0.2
+COVERED = np.zeros(NS, bool)      # course samples replaced by a roundabout package (course road mesh not built there)
+RB_PLANNED = False
+
+
+def side_hw(t):
+    return {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5,
+            'living_street': 2.3, 'service': 2.0, 'track': 1.7}.get(t.get('highway'), 2.3)
+
+
+def _seg_dist(P, A):
+    d = np.full(len(P), np.inf)
+    for a, b in zip(A[:-1], A[1:]):
+        ab = b - a; L2 = max(float(ab @ ab), 1e-9)
+        t = np.clip(((P - a) @ ab) / L2, 0, 1)
+        q = P - (a + t[:, None] * ab)
+        d = np.minimum(d, np.hypot(q[:, 0], q[:, 1]))
+    return d
+
+
+def _smin(a, b, k):
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
+    return b * (1 - h) + a * h - k * h * (1 - h)
+
+
+def _resample(pl, step):
+    pl = np.asarray(pl, float)
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pl, axis=0), axis=1))]
+    s = np.arange(0, L[-1], step)
+    if not len(s) or L[-1] - s[-1] > 1e-6: s = np.r_[s, L[-1]]
+    return np.c_[np.interp(s, L, pl[:, 0]), np.interp(s, L, pl[:, 1])], s
+
+
+def _arm_from_polyline(pl, c, Ro, La):
+    """B = where the arm leaves the ring circle, E = La further along it; None if the arm is too short"""
+    q, s = _resample(pl, 0.25)
+    dc = np.hypot(q[:, 0] - c[0], q[:, 1] - c[1])
+    out = np.where(dc >= Ro)[0]
+    if not len(out): return None
+    jb = out[0]; sb = s[jb]
+    if s[-1] - sb < 6.0: return None
+    se = min(sb + La, s[-1]); je = int(np.searchsorted(s, se)); je = min(je, len(s) - 1)
+    E = q[je]; d_ = q[je] - q[max(je - 4, 0)]; o = d_ / (np.linalg.norm(d_) + 1e-9)
+    db = q[min(jb + 4, len(q) - 1)] - q[jb]; ob = db / (np.linalg.norm(db) + 1e-9)
+    inner = q[:jb + 1]; inner = inner[np.hypot(inner[:, 0] - c[0], inner[:, 1] - c[1]) > max(Ro - 5.0, 0.5)]
+    poly = np.r_[inner, q[jb:je + 1]] if len(inner) else q[jb:je + 1]
+    return dict(B=q[jb], E=E, out=o, outB=ob, pl=poly, path=q[jb:je + 1], La=se - sb)
+
+
+def plan_roundabouts():
+    """arms, signed-distance field and height field of every roundabout near the course (before road and terrain)"""
+    global RB_PLANNED
+    RB_PLANNED = True
+    if not ROUNDABOUTS: return
+    node_ways = {}
+    for wid, w in WAYS.items():
+        for n in w['nodes']: node_ways.setdefault(n, []).append(wid)
+    C = np.c_[CX, CZ]
     for k_, rb in enumerate(ROUNDABOUTS):
-        # full ring carriageway (7 m), at the course elevation, 2 cm under the course where they overlap
-        nr = 72; ar = np.linspace(0, 2 * np.pi, nr + 1)
-        rows = []
-        for rr in (rb['r'] + 3.5, rb['r'], max(rb['r'] - 3.5, 0.5)):
-            pts = np.c_[rb['c'][0] + np.cos(ar) * rr, rb['c'][1] + np.sin(ar) * rr]
-            hh = roundabout_h(pts[:, 0], pts[:, 1])[1]
-            dd_, ii_ = road_dist(pts[:, 0], pts[:, 1])
-            hh = np.where(hh == 0, H[ii_] + road_y(HW[ii_], HW[ii_]), hh) - 0.02
-            rows.append(np.c_[pts[:, 0], hh, pts[:, 1]])
-        Pr_ = np.stack(rows, 1)                    # (nr+1) x 3 x 3
-        I = orient_up(Pr_.reshape(-1, 3), strip_tris(nr + 1, 3))
-        P_ = Pr_.reshape(-1, 3)
-        add_node('1ROAD_RING_%d' % k_, P_, vnormals(P_, I), np.c_[P_[:, 0] / 5, P_[:, 2] / 5], I, 'road_apex')
-        # arms: OSM roads sharing a node with the ring -> gap in the outer line + dashed give-way line on the entry lane
+        c = np.asarray(rb['c'], float); r = rb['r']; Ro = r + 3.5; Ri = max(r - 3.5, 0.0)
+        cf = rb.get('plane')
+        plane = (lambda X, Z, cf=cf, c=c: cf[0] * (X - c[0]) + cf[1] * (Z - c[1]) + cf[2]) if cf is not None else \
+                (lambda X, Z, h=rb['h']: np.full(np.shape(X), h, float))
         arms = []
+        # --- course arms: where the course enters / leaves the ring
+        d = np.hypot(CX - c[0], CZ - c[1]); idx = np.where(d < Ro)[0]
+        if len(idx):
+            for run in np.split(idx, np.where(np.diff(idx) > 1)[0] + 1):
+                a, b = int(run[0]), int(run[-1])
+                COVERED[a:b + 1] = True
+                for side, anchor in ((-1, a), (1, b)):
+                    i = anchor
+                    while 0 < i < NS - 1 and abs(S[i] - S[anchor]) < RB_LA_COURSE: i += side
+                    if not (0 < i < NS - 1): continue
+                    lo_, hi_ = min(i, anchor), max(i, anchor)
+                    if side < 0: COVERED[i + 1:a] = True
+                    else: COVERED[b + 1:i] = True
+                    seq = np.arange(anchor, i + side, side)
+                    pl = np.r_[C[[max(min(anchor - side * k, NS - 1), 0) for k in (3, 2, 1)]], C[seq]]
+                    o = T[i] * side
+                    B = C[anchor]
+                    arms.append(dict(B=B, E=C[i], out=o, outB=T[anchor] * side, pl=pl, path=C[seq], La=abs(S[i] - S[anchor]),
+                                     hw=float(HW[i]), course=True, twoway=True, inflow=None, idx=seq, i_e=i))
+        # --- side arms: OSM roads sharing a node with the ring, followed outwards through connected ways
         for wid, w in WAYS.items():
             t = w['tags']
             if t.get('highway') not in ROADT or t.get('junction') in ('roundabout', 'circular'): continue
             ns = [n for n in w['nodes'] if n in NODES]
             for j, n in enumerate(ns):
                 if n not in rb['nodes']: continue
-                x_, z_ = node_xz(n); a_ = math.atan2(z_ - rb['c'][1], x_ - rb['c'][0])
-                dd_, ii_ = road_dist([x_], [z_])
-                if wid in set(names0[s_][2] for s_ in SEG) and dd_[0] < 12: hw_ = float(HW[ii_[0]])
-                else: hw_ = {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5}.get(t['highway'], 2.3)
-                ow = t.get('oneway') in ('yes', '1', 'true')
-                inflow = None if not ow else (j == len(ns) - 1 or (0 < j < len(ns) - 1 and False))
-                if ow and j == 0: inflow = False
-                arms.append((a_, hw_, inflow))
-        Ro = rb['r'] + 3.2
-        gap = np.zeros(nr + 1, bool)
-        for a_, hw_, _ in arms:
-            da = np.angle(np.exp(1j * (ar - a_)))
-            gap |= np.abs(da) < (hw_ + 1.2) / Ro
-        def ring_strip(rl_, sel, name):
-            idx = np.where(sel)[0]
-            if len(idx) < 2: return
-            runs = np.split(idx, np.where(np.diff(idx) != 1)[0] + 1)
-            mb = MB()
-            for run in runs:
-                if len(run) < 2: continue
-                Lp = []
-                for w_ in (-0.075, 0.075):
-                    pts = np.c_[rb['c'][0] + np.cos(ar[run]) * (rl_ + w_), rb['c'][1] + np.sin(ar[run]) * (rl_ + w_)]
-                    Lp.append(np.c_[pts[:, 0], roundabout_h(pts[:, 0], pts[:, 1])[1] - 0.02 + 0.03, pts[:, 1]])
-                PL = np.stack(Lp, 1).reshape(-1, 3); IL = orient_up(PL, strip_tris(len(run), 2))
-                mb.add(PL, np.tile([0, 1, 0], (len(PL), 1)), np.c_[np.repeat(ar[run] * rl_ / 2, 2), np.tile([0, 1], len(run))], IL)
-            if mb.nv: NODES_OUT.append(kn5.Node(name, mesh=mb.mesh('line', cast_shadows=False)))
-        ring_strip(Ro, ~gap, 'RING_LINE_O_%d' % k_)
-        ring_strip(max(rb['r'] - 3.2, 0.8), np.ones(nr + 1, bool), 'RING_LINE_I_%d' % k_)
-        # give-way: dashes (0.5 m on, 0.5 m off, 0.3 m deep) across the entry lane, just outside the ring
-        mb = MB(); Ry = rb['r'] + 3.85
-        for a_, hw_, inflow in arms:
-            if inflow is False: continue
-            span = (2 * hw_ if inflow else hw_) / Ry
-            a0 = a_ + (hw_ / Ry if inflow else 0.0)       # entry lane = right half of the arm, i.e. towards lower angles
-            s_ = 0.15
-            while s_ + 0.5 <= span * Ry - 0.1:
-                aa = a0 - np.array([s_, s_ + 0.5]) / Ry
-                Q = []
-                for rr in (Ry - 0.15, Ry + 0.15):
-                    Q += [(rb['c'][0] + math.cos(v) * rr, rb['c'][1] + math.sin(v) * rr) for v in aa]
-                Q = np.array(Q)
-                rh_ = roundabout_h(Q[:, 0], Q[:, 1])[1]
-                dq, iq = road_dist(Q[:, 0], Q[:, 1])
-                ys = np.maximum(rh_ + 0.035, np.where(dq < HW[iq] + 0.3, H[iq] + road_y(dq, HW[iq]) + 0.025, -1e9))
-                Pq = np.c_[Q[:, 0], ys, Q[:, 1]][[0, 1, 3, 2]]
-                mb.add(Pq, np.tile([0, 1, 0], (4, 1)), [(0, 0), (1, 0), (1, 1), (0, 1)], orient_up(Pq, np.array([0, 1, 2, 0, 2, 3])))
-                s_ += 1.0
-        if mb.nv: NODES_OUT.append(kn5.Node('RING_GIVEWAY_%d' % k_, mesh=mb.mesh('line', cast_shadows=False)))
-        print('roundabout %d: %d arms' % (k_, len(arms)))
-        top_ = Pr_[:, 0]; bot_ = top_ - np.array([0, 2.0, 0]); outw_ = np.c_[np.cos(ar), np.zeros(nr + 1), np.sin(ar)]
-        Pk_ = np.r_[top_, bot_ + outw_ * 0.4]; Ik_ = []
-        for j in range(nr): Ik_ += [j, j + 1, nr + 1 + j + 1, j, nr + 1 + j + 1, nr + 1 + j]
-        Ik_ = facing(Pk_, np.array(Ik_), np.repeat(outw_[:-1] + [0, 0.5, 0], 2, 0))
-        add_node('RING_EDGE_%d' % k_, Pk_, vnormals(Pk_, Ik_), np.c_[np.r_[ar, ar] * rb['r'] / 3, np.r_[np.zeros(nr + 1), np.ones(nr + 1) * 0.2]], Ik_, 'verge')
+                for sd in (-1, 1):
+                    if not (0 <= j + sd < len(ns)): continue
+                    seq = ns[j::sd]; pts = [node_xz(m) for m in seq]; used = {wid}
+                    while len(pts) >= 2 and np.sum(np.linalg.norm(np.diff(np.array(pts), axis=0), axis=1)) < Ro + RB_LA_SIDE + 4:
+                        end = seq[-1]; dir0 = np.array(pts[-1]) - np.array(pts[-2]); dir0 /= np.linalg.norm(dir0) + 1e-9
+                        best = None
+                        for w2 in node_ways.get(end, ()):
+                            if w2 in used: continue
+                            t2 = WAYS[w2]['tags']
+                            if t2.get('highway') not in ROADT or t2.get('junction') in ('roundabout', 'circular'): continue
+                            ns2 = [m for m in WAYS[w2]['nodes'] if m in NODES]
+                            if end not in ns2: continue
+                            p2 = ns2.index(end)
+                            for sd2 in (-1, 1):
+                                if not (0 <= p2 + sd2 < len(ns2)): continue
+                                dv = np.array(node_xz(ns2[p2 + sd2])) - np.array(pts[-1]); dv /= np.linalg.norm(dv) + 1e-9
+                                if dv @ dir0 > 0.3 and (best is None or dv @ dir0 > best[0]): best = (dv @ dir0, w2, ns2[p2::sd2])
+                        if best is None: break
+                        used.add(best[1]); seq = seq + best[2][1:]; pts += [node_xz(m) for m in best[2][1:]]
+                    if len(pts) < 2: continue
+                    arm = _arm_from_polyline(np.array(pts), c, Ro, RB_LA_SIDE)
+                    if arm is None: continue
+                    hw = side_hw(t)
+                    if any(np.linalg.norm(arm['B'] - a_['B']) < a_['hw'] + hw + 1.0 for a_ in arms): continue
+                    ow = t.get('oneway') in ('yes', '1', 'true'); rev = t.get('oneway') == '-1'
+                    arm.update(hw=hw, course=False, twoway=not (ow or rev), inflow=((sd == -1) != rev) if (ow or rev) else None)
+                    P0e = float(plane(arm['E'][0], arm['E'][1]))
+                    he = float(dem_h(np.array([arm['E'][0]]), np.array([arm['E'][1]]))[0]) + 0.07
+                    arm['hE'] = float(np.clip(he, P0e - 0.08 * arm['La'], P0e + 0.08 * arm['La']))
+                    arms.append(arm)
+        # --- signed distance field (<0 = asphalt) and heights on a local grid
+        R_ext = max([np.linalg.norm(a_['E'] - c) for a_ in arms] + [Ro]) + 8.0
+        xs = np.arange(c[0] - R_ext, c[0] + R_ext + RB_RES, RB_RES); zs = np.arange(c[1] - R_ext, c[1] + R_ext + RB_RES, RB_RES)
+        GX, GZ = np.meshgrid(xs, zs); G = np.c_[GX.ravel(), GZ.ravel()]
+        dc = np.hypot(G[:, 0] - c[0], G[:, 1] - c[1])
+        sdf = dc - Ro; arm_sdf = []
+        for a_ in arms:
+            sa = np.maximum(_seg_dist(G, a_['pl']) - a_['hw'], (G - a_['E']) @ a_['out'])
+            arm_sdf.append(sa); sdf = _smin(sdf, sa, RB_FILLET)
+        P0 = plane(G[:, 0], G[:, 1]); acc = np.zeros(len(G)); ms = np.zeros(len(G))
+        Cc = np.c_[CX, CZ]
+        for a_, sa in zip(arms, arm_sdf):
+            m = np.clip(1 - np.maximum(sa, 0) / RB_FILLET, 0, 1)
+            s_ = np.clip(((G - a_['B']) @ a_['outB']) / max(a_['La'], 1e-3), 0, 1); tt = s_ * s_ * (3 - 2 * s_)
+            if a_['course']:
+                ids = a_['idx']; kd_ = cKDTree(Cc[ids]); ii_ = ids[kd_.query(G)[1]]
+                o_ = (G[:, 0] - CX[ii_]) * LEFT[ii_, 0] + (G[:, 1] - CZ[ii_]) * LEFT[ii_, 1]
+                tgt = H[ii_] + road_y(o_, HW[ii_])
+                a_['hE'] = float(H[a_['i_e']] + road_y(0.0, HW[a_['i_e']]))
+            else:
+                tgt = np.full(len(G), a_['hE'])
+            acc += m * tt * (tgt - P0); ms += m
+        hgrid = P0 + acc / np.maximum(ms, 1.0)
+        rb['pkg'] = dict(x0=xs[0], z0=zs[0], nx=len(xs), nz=len(zs), xs=xs, zs=zs, sdf=sdf.reshape(GX.shape),
+                         h=hgrid.reshape(GX.shape), Ro=Ro, Ri=Ri, arms=arms)
+        print('roundabout %d: package with %d arms (%d course, %d side)' % (k_, len(arms), sum(a_['course'] for a_ in arms),
+                                                                          sum(not a_['course'] for a_ in arms)))
+
+
+def _pkg_sample(pk, key, X, Z):
+    fx = (np.asarray(X, float) - pk['x0']) / RB_RES; fz = (np.asarray(Z, float) - pk['z0']) / RB_RES
+    inb = (fx >= 0) & (fz >= 0) & (fx <= pk['nx'] - 1.001) & (fz <= pk['nz'] - 1.001)
+    fx = np.clip(fx, 0, pk['nx'] - 1.001); fz = np.clip(fz, 0, pk['nz'] - 1.001)
+    i0 = fx.astype(int); j0 = fz.astype(int); u = fx - i0; v = fz - j0; g = pk[key]
+    val = (g[j0, i0] * (1 - u) * (1 - v) + g[j0, i0 + 1] * u * (1 - v) + g[j0 + 1, i0] * (1 - u) * v + g[j0 + 1, i0 + 1] * u * v)
+    return val, inb
+
+
+def pkg_sdf(X, Z):
+    """signed distance to the nearest roundabout package asphalt (inf when none)"""
+    X = np.atleast_1d(np.asarray(X, float)); Z = np.atleast_1d(np.asarray(Z, float)); out = np.full(len(X), np.inf)
+    for rb in ROUNDABOUTS:
+        pk = rb.get('pkg')
+        if pk is None: continue
+        v, inb = _pkg_sample(pk, 'sdf', X, Z); out = np.where(inb, np.minimum(out, v), out)
+    return out
+
+
+def pkg_h(X, Z):
+    X = np.atleast_1d(np.asarray(X, float)); Z = np.atleast_1d(np.asarray(Z, float)); out = np.full(len(X), np.nan)
+    best = np.full(len(X), np.inf)
+    for rb in ROUNDABOUTS:
+        pk = rb.get('pkg')
+        if pk is None: continue
+        s, inb = _pkg_sample(pk, 'sdf', X, Z); h, _ = _pkg_sample(pk, 'h', X, Z)
+        sel = inb & (s < best); out[sel] = h[sel]; best[sel] = s[sel]
+    return out
+
+
+def _ribbon(mb, pl, w, lift=0.03, closed=False):
+    pl = np.asarray(pl, float)
+    if closed: pl = np.r_[pl, pl[:1]]
+    if len(pl) < 2: return
+    q, s = _resample(pl, 0.4)
+    if len(q) < 2: return
+    tg = np.gradient(q, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9
+    nl = np.c_[tg[:, 1], -tg[:, 0]] * (w / 2)
+    L_, R_ = q + nl, q - nl
+    y = np.r_[pkg_h(L_[:, 0], L_[:, 1]), pkg_h(R_[:, 0], R_[:, 1])]
+    y = np.where(np.isnan(y), 0, y) + lift
+    P = np.stack([np.c_[L_[:, 0], y[:len(q)], L_[:, 1]], np.c_[R_[:, 0], y[len(q):], R_[:, 1]]], 1).reshape(-1, 3)
+    mb.add(P, np.tile([0, 1, 0], (len(P), 1)), np.c_[np.repeat(s / 2, 2), np.tile([0, 1], len(q))], orient_up(P, strip_tris(len(q), 2)))
+
+
+def _quad(mb, corners, lift=0.035):
+    Q = np.asarray(corners, float)
+    y = pkg_h(Q[:, 0], Q[:, 1]); y = np.where(np.isnan(y), 0, y) + lift
+    P = np.c_[Q[:, 0], y, Q[:, 1]]
+    mb.add(P, np.tile([0, 1, 0], (4, 1)), [(0, 0), (1, 0), (1, 1), (0, 1)], orient_up(P, np.array([0, 1, 2, 0, 2, 3])))
+
+
+def build_roundabout_islands():
+    import contourpy
+    for k_, rb in enumerate(ROUNDABOUTS):
+        pk = rb.get('pkg')
+        if pk is None: continue
+        c = np.asarray(rb['c'], float); Ri, Ro, arms = pk['Ri'], pk['Ro'], pk['arms']
+        cg = contourpy.contour_generator(pk['xs'], pk['zs'], pk['sdf'])
+        # --- asphalt: outline + island circle + inner grid, Delaunay, keep what is inside
+        outl = [l for l in cg.lines(0.0) if len(l) > 3]
+        pts = [_resample(l, 0.6)[0] for l in outl]
+        n_i = max(24, int(2 * np.pi * Ri / 0.8)) if Ri > 0.5 else 0
+        if n_i:
+            ai = np.linspace(0, 2 * np.pi, n_i, endpoint=False); pts.append(np.c_[c[0] + np.cos(ai) * Ri, c[1] + np.sin(ai) * Ri])
+        gx, gz = np.meshgrid(np.arange(pk['xs'][0], pk['xs'][-1], 1.2), np.arange(pk['zs'][0], pk['zs'][-1], 1.2))
+        Gg = np.c_[gx.ravel(), gz.ravel()]
+        sg = pkg_sdf(Gg[:, 0], Gg[:, 1]); dg = np.hypot(Gg[:, 0] - c[0], Gg[:, 1] - c[1])
+        pts.append(Gg[(sg < -0.4) & (dg > Ri + 0.4)])
+        Q = np.concatenate(pts)
+        Q = Q[np.r_[True, np.linalg.norm(np.diff(Q, axis=0), axis=1) > 1e-4]]
+        tri = Delaunay(Q).simplices; cc = Q[tri].mean(1)
+        keep = (pkg_sdf(cc[:, 0], cc[:, 1]) < 0) & (np.hypot(cc[:, 0] - c[0], cc[:, 1] - c[1]) > Ri)
+        for a_, b_ in ((0, 1), (1, 2), (2, 0)):
+            mid = (Q[tri[:, a_]] + Q[tri[:, b_]]) / 2
+            keep &= pkg_sdf(mid[:, 0], mid[:, 1]) < 0.05
+        tri = tri[keep]
+        yq = pkg_h(Q[:, 0], Q[:, 1])
+        P3 = np.c_[Q[:, 0], yq, Q[:, 1]]
+        used, inv = np.unique(tri.reshape(-1), return_inverse=True)
+        P3 = P3[used]; I = orient_up(P3, inv.astype(np.int64))
+        add_node('1ROAD_RING_%d' % k_, P3, vnormals(P3, I), np.c_[P3[:, 0] / 5, P3[:, 2] / 5], I, 'road_apex')
+        # --- skirt along the outline (no see-through gap where the ground is lower)
+        sk = MB()
+        for l in outl:
+            q, s = _resample(l, 0.8)
+            if len(q) < 2: continue
+            tg = np.gradient(q, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9
+            nrm = np.c_[tg[:, 1], -tg[:, 0]]
+            flip = pkg_sdf(*(q + nrm * 0.3).T) < pkg_sdf(*q.T); nrm[flip] *= -1
+            y = pkg_h(q[:, 0], q[:, 1]); n = len(q)
+            top = np.c_[q[:, 0], y, q[:, 1]]; bot = np.c_[q[:, 0] + nrm[:, 0] * 0.4, y - 1.0, q[:, 1] + nrm[:, 1] * 0.4]
+            Ps = np.r_[top, bot]; Is = []
+            for j in range(n - 1): Is += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
+            out = np.c_[nrm[:, 0], np.full(n, 0.4), nrm[:, 1]]
+            Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
+            sk.add(Ps, np.r_[out, out], np.c_[np.r_[s, s] / 3, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
+        if sk.nv: NODES_OUT.append(kn5.Node('RING_EDGE_%d' % k_, mesh=sk.mesh('verge', cast_shadows=False)))
+        # --- painted lines
+        ln = MB()
+        for l in cg.lines(-0.25):                       # edge line, following the fillets; open at every arm end
+            l = np.asarray(l)
+            if len(l) < 3: continue
+            ok = np.ones(len(l), bool)
+            for a_ in arms: ok &= ((l - a_['E']) @ a_['out']) < -0.4
+            idx = np.where(ok)[0]
+            if not len(idx): continue
+            for run in np.split(idx, np.where(np.diff(idx) > 1)[0] + 1):
+                if len(run) >= 2: _ribbon(ln, l[run], 0.12)
+        if Ri > 1.0:
+            ai = np.linspace(0, 2 * np.pi, 96, endpoint=False)
+            _ribbon(ln, np.c_[c[0] + np.cos(ai) * (Ri + 0.3), c[1] + np.sin(ai) * (Ri + 0.3)], 0.12, closed=True)
+        gw = MB(); ns_split = 0
+        for a_ in arms:
+            hw = a_['hw']; ob = a_['outB']; path = a_['path']
+            q, s = _resample(path, 0.25)
+            inward = -ob; right = np.array([-inward[1], inward[0]])
+            split = a_['twoway'] and hw >= 2.9
+            wb = min(2.4, 0.7 * hw)
+            base = q[min(int(np.searchsorted(s, 0.8)), len(q) - 1)]
+            if split:                                   # painted splitter island: outline + stripes, then solid centre line
+                Ls = min(9.0, a_['La'] - 3.0)
+                jt = min(int(np.searchsorted(s, Ls)), len(q) - 1); tip = q[jt]
+                pb = np.array([-ob[1], ob[0]])
+                c1, c2 = base + pb * wb / 2, base - pb * wb / 2
+                for p_, q_ in ((c1, tip), (c2, tip), (c1, c2)): _ribbon(ln, np.array([p_, q_]), 0.12)
+                for f in np.arange(0.18, 0.85, 0.16):
+                    m_ = base + (tip - base) * f; hwid = wb / 2 * (1 - f) - 0.12
+                    if hwid > 0.15: _ribbon(ln, np.array([m_ + pb * hwid, m_ - pb * hwid]), 0.3)
+                if jt < len(q) - 2: _ribbon(ln, q[jt:max(len(q) - 2, jt + 2)], 0.12)
+                ns_split += 1
+            # give-way: dashes across the entry lane, just outside the ring
+            if a_['inflow'] is False: continue
+            lat0 = (wb / 2 + 0.2) if split else (0.15 if a_['twoway'] else None)
+            def edge_at(sign):
+                for o in np.arange(0.2, 12.0, 0.1):
+                    pt = base + right * o * sign
+                    if pkg_sdf([pt[0]], [pt[1]])[0] > -0.3: return o
+                return 12.0
+            o_end = min(edge_at(1), hw + 1.2)          # the entry lane only, never across the ring
+            o_start = lat0 if lat0 is not None else -min(edge_at(-1), hw + 1.2)
+            o = o_start
+            while o + 0.5 <= o_end:
+                p0 = base + right * o; p1 = base + right * (o + 0.5)
+                _quad(gw, [p0 - ob * 0.15, p1 - ob * 0.15, p1 + ob * 0.15, p0 + ob * 0.15])
+                o += 1.0
+        if ln.nv: NODES_OUT.append(kn5.Node('RING_LINES_%d' % k_, mesh=ln.mesh('line', cast_shadows=False)))
+        if gw.nv: NODES_OUT.append(kn5.Node('RING_GIVEWAY_%d' % k_, mesh=gw.mesh('line', cast_shadows=False)))
+        print('roundabout %d: %d arms, %d splitter islands' % (k_, len(arms), ns_split))
+        # --- central island (grass, concrete kerb)
         r_in = rb['r'] - 3.6
         if r_in < 1.5: continue
         n = 48; a = np.linspace(0, 2 * np.pi, n, endpoint=False)
-        ring = np.c_[rb['c'][0] + np.cos(a) * r_in, rb['c'][1] + np.sin(a) * r_in]
-        rb['h'] = float(np.median(roundabout_h(ring[:, 0] + np.cos(a) * 3.0, ring[:, 1] + np.sin(a) * 3.0)[1]))
-        ringh = roundabout_h(ring[:, 0] + np.cos(a) * 3.0, ring[:, 1] + np.sin(a) * 3.0)[1]
-        ringh = np.where(ringh == 0, rb['h'], ringh)
+        ring = np.c_[c[0] + np.cos(a) * r_in, c[1] + np.sin(a) * r_in]
+        ringh = pkg_h(ring[:, 0] + np.cos(a) * 0.3, ring[:, 1] + np.sin(a) * 0.3)
+        rb['h'] = float(np.nanmedian(ringh)); ringh = np.where(np.isnan(ringh), rb['h'], ringh)
         top = ringh + 0.16
-        P = np.r_[np.c_[ring[:, 0], top, ring[:, 1]], [[rb['c'][0], top.mean() + 0.25, rb['c'][1]]]]
+        P = np.r_[np.c_[ring[:, 0], top, ring[:, 1]], [[c[0], top.mean() + 0.25, c[1]]]]
         I = []
         for i_ in range(n): I += [i_, (i_ + 1) % n, n]
         I = orient_up(P, np.array(I))
         add_node('1GRASS_ISLAND_%d' % k_, P, vnormals(P, I), np.c_[P[:, 0] / 4, P[:, 2] / 4], I, 'lawn')
-        # concrete kerb (vertical band)
         Pk = np.r_[np.c_[ring[:, 0], ringh - 0.1, ring[:, 1]], np.c_[ring[:, 0], top, ring[:, 1]]]
         Ik = []
         for i_ in range(n): j_ = (i_ + 1) % n; Ik += [i_, j_, n + j_, i_, n + j_, n + i_]
@@ -2164,15 +2439,23 @@ def build_side_roads():
         dd, ii = road_dist(q[:, 0], q[:, 1])
         rb_way = t.get('junction') in ('roundabout', 'circular')
         if rb_way and ROUNDABOUTS: continue        # rings near the course are built whole in build_roundabout_islands
-        wdt = 3.5 if rb_way else {'primary': 3.5, 'secondary': 3.25, 'tertiary': 3.0, 'unclassified': 2.6, 'residential': 2.5,
-                                  'living_street': 2.3, 'service': 2.0, 'track': 1.7}.get(t['highway'], 2.3)
+        wdt = 3.5 if rb_way else side_hw(t)
         de = extra_dist(q[:, 0], q[:, 1])
         ok = (dd > HW[ii] + VERGE * 0.3) & ((dd < 220) | (de < (400 if wid in EXTRA_WAYS else 120)))
         if wid in course_ways: ok &= de < 30          # a course road reused by an extra road: only along that road
         for rb in ROUNDABOUTS:
-            ok &= np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > rb['r'] + 3.0
+            if rb.get('pkg') is None: ok &= np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > rb['r'] + 3.0
+        if any(rb.get('pkg') is not None for rb in ROUNDABOUTS): ok &= pkg_sdf(q[:, 0], q[:, 1]) > 0.2
         tg = np.gradient(q, axis=0); tg /= (np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9)
         lf = np.c_[tg[:, 1], -tg[:, 0]]
+        snap = {}                 # this road starts at the end E of a roundabout arm: exact point, cross-section, height
+        for rb in ROUNDABOUTS:
+            for a_ in (rb.get('pkg') or {}).get('arms', []):
+                if a_['course']: continue
+                dE = np.hypot(q[:, 0] - a_['E'][0], q[:, 1] - a_['E'][1]); j_ = int(np.argmin(dE))
+                if dE[j_] > 2.6 or abs(tg[j_] @ a_['out']) < 0.7: continue
+                q[j_] = a_['E']; nl_ = np.array([a_['out'][1], -a_['out'][0]])
+                lf[j_] = nl_ if nl_ @ lf[j_] >= 0 else -nl_; ok[j_] = True; snap[j_] = a_['hE']
         k = 0
         while k < len(q):
             if not ok[k]: k += 1; continue
@@ -2194,6 +2477,10 @@ def build_side_roads():
                 y = edge * (1 - tb) + y * tb
                 if t.get('bridge') not in (None, 'no') or t.get('tunnel') not in (None, 'no'):
                     y = np.linspace(y[0], y[-1], n)          # deck straight between its ends, not down in the valley
+                for j_, hE_ in snap.items():
+                    if k <= j_ <= e:
+                        bl = np.clip(1 - np.abs(sl_[seg] - sl_[j_]) / 15.0, 0, 1); bl = bl * bl * (3 - 2 * bl)
+                        y = y * (1 - bl) + hE_ * bl
                 rm, rh = roundabout_h(qs[:, 0], qs[:, 1]); y = np.where(rm, rh - 0.01, y)
                 P = np.r_[np.c_[l_[:, 0], y, l_[:, 1]], np.c_[r_[:, 0], y, r_[:, 1]]]
                 UV = np.r_[np.c_[np.zeros(n), sl_[seg] / 12], np.c_[np.ones(n), sl_[seg] / 12]]
@@ -2363,6 +2650,7 @@ Data and sources
 - Horizon relief: EU-DEM v1.1 (Copernicus) via OpenTopoData
 - Satellite image: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), CC BY-NC-SA 4.0 - non-commercial
 - AI line format: as written by OpenLaps (MIT License)
+- Ground, asphalt, gravel and rock detail: ambientCG.com (CC0) - https://ambientcg.com
 - Tree textures: extracted locally from the installed Kunos tracks - personal use only, do not redistribute
 ''')
     W_(os.path.join(D, 'crew.ini'), '[HEADER]\nSIDE=-1\n')
@@ -2507,16 +2795,16 @@ def main():
     os.makedirs(OUT)
     TEX.update({
         'asphalt_centre.dds': tex_asphalt('centre'), 'asphalt_edge.dds': tex_asphalt('edge'),
-        'asphalt_side.dds': tex_tileable((70, 70, 72), (98, 97, 95), 1.2, 41, 512, gravel_extra),
-        'verge.dds': tex_tileable((88, 92, 60), (125, 118, 88), 1.1, 3, 512, gravel_extra),
-        'grass.dds': tex_tileable((66, 84, 42), (112, 120, 68), 1.15, 5, 1024, grass_extra),
-        'lawn.dds': tex_tileable((72, 96, 46), (114, 128, 70), 1.1, 6, 1024, grass_extra),
-        'field.dds': tex_tileable((92, 100, 56), (138, 126, 86), 1.0, 7, 1024, grass_extra),
-        'forest_floor.dds': tex_tileable((38, 54, 26), (74, 76, 42), 1.25, 8, 1024, forest_extra),
+        'asphalt_side.dds': tex_tileable((70, 70, 72), (98, 97, 95), 1.2, 41, 1024, gravel_extra, ('asphalt', (2, 4), 0.9)),
+        'verge.dds': tex_tileable((88, 92, 60), (125, 118, 88), 1.1, 3, 1024, gravel_extra, ('ground', (2, 2), 0.9)),
+        'grass.dds': tex_tileable((66, 84, 42), (112, 120, 68), 1.15, 5, 1024, grass_extra, ('grass', (5, 5), 0.9)),
+        'lawn.dds': tex_tileable((72, 96, 46), (114, 128, 70), 1.1, 6, 1024, grass_extra, ('lawn', (5, 5), 0.8)),
+        'field.dds': tex_tileable((92, 100, 56), (138, 126, 86), 1.0, 7, 1024, grass_extra, ('grass', (5, 5), 0.8)),
+        'forest_floor.dds': tex_tileable((38, 54, 26), (74, 76, 42), 1.25, 8, 1024, forest_extra, ('ground', (5, 5), 0.9)),
         'far.dds': tex_satellite(),
         'trees.dds': dds.encode(np.asarray(Image.open(os.path.join(ROOT, 'data', 'tree_atlas.png')).convert('RGBA')), alpha_coverage=0.2),
         'vine.dds': tex_vine(),
-        'pad_gravel.dds': tex_tileable((168, 160, 146), (214, 206, 190), 0.7, 81, 512, gravel_extra),
+        'pad_gravel.dds': tex_tileable((168, 160, 146), (214, 206, 190), 0.7, 81, 1024, gravel_extra, ('gravel', (2, 2), 1.0)),
         'plinth.dds': tex_tileable((150, 146, 138), (176, 170, 160), 0.9, 61, 256, None),
         'roof.dds': tex_roof(), 'armco.dds': tex_armco(),
         'sign_start_yellow.dds': tex_sign('start_yellow'), 'sign_start_red.dds': tex_sign('start_red'),
@@ -2524,25 +2812,29 @@ def main():
         'sign_back.dds': dds.solid((120, 122, 125)),
         'banner_start.dds': tex_banner(CFG['banner'], ('PARTENZA  -  %.2f km' % (STAGE_LEN / 1000)).replace('.', ',')), 'line.dds': tex_line(),
     })
-    mat('road_centre', 'asphalt_centre.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
-    mat('road_edge', 'asphalt_edge.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
-    mat('road_side', 'asphalt_side.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.05)
-    TEX['dirt_road.dds'] = tex_tileable((118, 100, 78), (170, 152, 124), 1.0, 47, 512, gravel_extra)
-    mat('road_dirt', 'dirt_road.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.02)
-    TEX['asphalt_apex.dds'] = tex_tileable((66, 66, 68), (88, 88, 89), 0.9, 43, 512, gravel_extra)
-    mat('road_apex', 'asphalt_apex.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
-    mat('verge', 'verge.dds')
-    for m_ in ('grass', 'lawn', 'field', 'forest_floor'): mat(m_, m_ + '.dds', ksAmbient=0.42, ksDiffuse=0.42)
-    TEX['grass_dk.dds'] = tex_tileable((54, 74, 36), (92, 108, 58), 1.0, 15, 1024, grass_extra)
-    TEX['lawn_dk.dds'] = tex_tileable((60, 84, 40), (98, 114, 62), 1.0, 16, 1024, grass_extra)
-    TEX['field_dk.dds'] = tex_tileable((74, 86, 46), (112, 110, 70), 1.0, 17, 1024, grass_extra)
-    for m_ in ('grass_dk', 'lawn_dk', 'field_dk'): mat(m_, m_ + '.dds', ksAmbient=0.42, ksDiffuse=0.42)
+    nm_road = tex_normal('asphalt', 1024, (2, 4), 0.6)
+    mat('road_centre', 'asphalt_centre.dds', normal=nm_road, ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
+    mat('road_edge', 'asphalt_edge.dds', normal=nm_road, ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
+    mat('road_side', 'asphalt_side.dds', normal=nm_road, ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.05)
+    TEX['dirt_road.dds'] = tex_tileable((118, 100, 78), (170, 152, 124), 1.0, 47, 1024, gravel_extra, ('gravel', (2, 4), 1.0))
+    mat('road_dirt', 'dirt_road.dds', normal=tex_normal('gravel', 1024, (2, 4)), ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.02)
+    TEX['asphalt_apex.dds'] = tex_tileable((66, 66, 68), (88, 88, 89), 0.9, 43, 1024, gravel_extra, ('asphalt', (2, 2), 0.9))
+    mat('road_apex', 'asphalt_apex.dds', normal=tex_normal('asphalt', 1024, (2, 2), 0.6), ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
+    mat('verge', 'verge.dds', normal=tex_normal('ground', 1024, (2, 2)))
+    nm_grass = tex_normal('grass', 1024, (5, 5)); nm_lawn = tex_normal('lawn', 1024, (5, 5)); nm_ground = tex_normal('ground', 1024, (5, 5))
+    for m_, nm_ in (('grass', nm_grass), ('lawn', nm_lawn), ('field', nm_grass), ('forest_floor', nm_ground)):
+        mat(m_, m_ + '.dds', normal=nm_, ksAmbient=0.42, ksDiffuse=0.42)
+    TEX['grass_dk.dds'] = tex_tileable((54, 74, 36), (92, 108, 58), 1.0, 15, 1024, grass_extra, ('grass', (5, 5), 0.9))
+    TEX['lawn_dk.dds'] = tex_tileable((60, 84, 40), (98, 114, 62), 1.0, 16, 1024, grass_extra, ('lawn', (5, 5), 0.8))
+    TEX['field_dk.dds'] = tex_tileable((74, 86, 46), (112, 110, 70), 1.0, 17, 1024, grass_extra, ('grass', (5, 5), 0.8))
+    for m_, nm_ in (('grass_dk', nm_grass), ('lawn_dk', nm_lawn), ('field_dk', nm_grass)):
+        mat(m_, m_ + '.dds', normal=nm_, ksAmbient=0.42, ksDiffuse=0.42)
     mat('far', 'far.dds', ksAmbient=0.55, ksDiffuse=0.30)
     TEX['tree_shadow.dds'] = tex_shadow()
     mat('tree_shadow', 'tree_shadow.dds', blend=1, ksAmbient=0.3, ksDiffuse=0.3)
     mat('trees', 'trees.dds', shader='ksTree', at=True, ksAmbient=0.38, ksDiffuse=0.22, ksSpecularEXP=20.0, ksAlphaRef=0.2)
     mat('vines', 'vine.dds', shader='ksTree', at=True, ksAmbient=0.40, ksDiffuse=0.26, ksAlphaRef=0.3)
-    TEX['rock.dds'] = tex_rock(); mat('rock', 'rock.dds', ksAmbient=0.42, ksDiffuse=0.45, ksSpecular=0.05)
+    TEX['rock.dds'] = tex_rock(); mat('rock', 'rock.dds', normal=tex_normal('rock', 1024, (2, 2)), ksAmbient=0.42, ksDiffuse=0.45, ksSpecular=0.05)
     for k, (wc, sc_) in enumerate(FACADES):
         TEX['facade%d.dds' % k] = tex_facade(wc, sc_, 100 + k); mat('facade%d' % k, 'facade%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
         TEX['facadeg%d.dds' % k] = tex_facade(wc, sc_, 100 + k, garage=True); mat('facadeg%d' % k, 'facadeg%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
@@ -2555,7 +2847,7 @@ def main():
     for k, wc in enumerate(RUSTIC):
         TEX['rustic%d.dds' % k] = tex_facade(wc, (0, 0, 0), 200 + k, rustic=True); mat('rustic%d' % k, 'rustic%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
     mat('plinth', 'plinth.dds', ksAmbient=0.42, ksDiffuse=0.45)
-    mat('pad_gravel', 'pad_gravel.dds', ksAmbient=0.42, ksDiffuse=0.42)
+    mat('pad_gravel', 'pad_gravel.dds', normal=tex_normal('gravel', 1024, (2, 2)), ksAmbient=0.42, ksDiffuse=0.42)
     jj = np.zeros((64, 128, 3), np.uint8); jj[:, :64] = (200, 30, 30); jj[:, 64:] = (235, 235, 230)
     TEX['jersey.dds'] = dds.encode(jj); mat('jersey', 'jersey.dds', ksAmbient=0.45, ksDiffuse=0.45)
     mat('roof', 'roof.dds', ksAmbient=0.42, ksDiffuse=0.45)
@@ -2564,6 +2856,7 @@ def main():
         mat(s_, s_ + '.dds', ksAmbient=0.5, ksDiffuse=0.45)
     mat('line', 'line.dds', shader='ksPerPixelAT', at=True, ksAmbient=0.45, ksDiffuse=0.45, ksAlphaRef=0.5)
 
+    plan_roundabouts()
     VE = build_road()
     LU, _, _ = build_terrain(VE)
     build_far()
