@@ -284,6 +284,21 @@ def width_for(seg):
             'service': 4.2, 'track': 3.8}.get(t.get('highway'), 5.4)
 W = gaussian_filter1d(np.array([width_for(s) for s in SEG]), 10, mode='nearest')
 HW = W / 2
+# stacked switchbacks: another leg of the course closer than two carriageways + verges. Per side, the distance to the
+# nearest other leg; the carriageway is narrowed to fit (min 4.8 m) and the verges stop half way (the ground between
+# the two legs becomes a retaining wall instead of one leg's slope lying on the other leg)
+GAP = np.full((NS, 2), np.inf)              # [:, 0] left, [:, 1] right
+_gd, _gi = cKDTree(np.c_[CX, CZ]).query(np.c_[CX, CZ], k=min(120, NS))
+for _k in range(_gd.shape[1]):
+    _j = _gi[:, _k]; _far = np.abs(_j - np.arange(NS)) > 15
+    _sd = (CX[_j] - CX) * LEFT[:, 0] + (CZ[_j] - CZ) * LEFT[:, 1]
+    for _c, _m in ((0, _sd >= 0), (1, _sd < 0)):
+        _sel = _far & _m; GAP[_sel, _c] = np.minimum(GAP[_sel, _c], _gd[_sel, _k])
+_cap = np.maximum(2.4, (GAP.min(1) - 0.8) / 2)
+if (_cap < HW).any():
+    HW = np.minimum(HW, np.minimum(gaussian_filter1d(np.minimum(HW, _cap), 3, mode='nearest'), _cap + 0.15))
+    W = HW * 2
+    print('stacked switchbacks: carriageway narrowed on %d samples (min %.1f m), verges cut half way' % ((_cap < HW + 0.3).sum(), W.min()))
 CENTRE_LINE = np.array([(HWY[s_] in ('primary', 'secondary', 'tertiary') and W[i_] >= 5.6) or
                         (HWY[s_] in ('unclassified', 'residential') and W[i_] >= 5.4) for i_, s_ in enumerate(SEG)])
 
@@ -320,7 +335,11 @@ def side_offset(o, side):
     """o >= 0 nominal offset, side +1 left / -1 right -> array of usable offsets"""
     inner = (np.sign(KAPPA) == -side) & (np.abs(KAPPA) > 1e-4)
     lim = np.where(inner, 0.85 / np.maximum(np.abs(KAPPA), 1e-6), 1e9)
-    return np.minimum(o, lim)
+    out = np.minimum(o, lim)
+    if np.shape(out) == (NS,):      # another leg of the course on this side: stop half way (never on the carriageway)
+        half = GAP[:, 0 if side > 0 else 1] / 2 - 0.15
+        out = np.where(out > HW, np.maximum(np.minimum(out, half), np.minimum(out, HW + 0.05)), out)
+    return out
 
 
 def unfold(E, Tg):
@@ -356,6 +375,26 @@ KD = cKDTree(np.c_[DCX, DCZ])
 
 def road_dist(X, Z):
     dd, k = KD.query(np.c_[X, Z]); return dd, DIDX[k]
+
+
+def corridor_h(X, Z, hd):
+    """ground near the course: the DTM pulled to the road edges over 32 m. Where two legs of the course are close
+    (switchbacks) both pull, weighted: the ground between them is continuous (the nearest leg alone jumped at the
+    half-way line). Returns (height, distance and index of the nearest course sample)."""
+    X = np.atleast_1d(np.asarray(X, float)); Z = np.atleast_1d(np.asarray(Z, float))
+    kq = min(48, len(DIDX))
+    dk, kk = KD.query(np.c_[X, Z], k=kq); ik = DIDX[kk]
+    d1, i1 = dk[:, 0], ik[:, 0]
+    other = np.abs(ik - i1[:, None]) > 15
+    has2 = other.any(1); j2 = np.argmax(other, 1)
+    d2 = np.where(has2, dk[np.arange(len(X)), j2], np.inf); i2 = np.where(has2, ik[np.arange(len(X)), j2], i1)
+    def pull(d_, i_):
+        t = np.clip((d_ - (HW[i_] + VERGE)) / 32.0, 0, 1); t = t * t * (3 - 2 * t)
+        t = np.where(BRIDGE_D[i_] | ~np.isfinite(d_), 1.0, t)
+        return 1 - t, H[i_] + road_y(HW[i_], HW[i_]) - 0.10
+    w1, e1 = pull(d1, i1); w2, e2 = pull(d2, i2)
+    h = hd + (w1 * (e1 - hd) + w2 * (e2 - hd)) / np.maximum(w1 + w2, 1.0)
+    return h, d1, i1
 
 
 def near_dist(X, Z):
@@ -1053,6 +1092,12 @@ def build_terrain(VE):
                     for sg_ in (1, -1):
                         q_ = rp['p'][::2] + nl_[::2] * o_ * sg_
                         pts.append(q_); hs.append(np.full(len(q_), np.nan)); kind.append(np.full(len(q_), 4))
+    for st in SIDE_STRIPS:          # ground points along the side roads (the terrain follows them: no floating / buried edges)
+        if st['bridge']: continue
+        for o_, step_ in ((-0.05, 1), (0.3, 1), (2.0, 2), (5.0, 2), (9.0, 3), (13.0, 4)):
+            for sg_ in (1, -1):
+                q_ = st['q'][::step_] + st['lf'][::step_] * (st['wdt'] + o_) * sg_
+                pts.append(q_); hs.append(np.full(len(q_), np.nan)); kind.append(np.full(len(q_), 5))
     P = np.concatenate(pts); Hh = np.concatenate(hs); K = np.concatenate(kind)
     if BRIDGE_D.any():   # no verge-edge / corridor points along bridges: the valley stays under the deck
         dd_b, ii_b = road_dist(P[:, 0], P[:, 1])
@@ -1062,6 +1107,7 @@ def build_terrain(VE):
     dd, ii = road_dist(P[:, 0], P[:, 1])
     band = np.maximum(HW[ii] + VERGE, 0)
     keep = (K == 1) | (K == 4) | (dd > band + 0.5) | COVERED[ii]      # ring ground points stay (the course is not built there)
+    keep |= (K == 5) & (dd > HW[ii] + 0.2)     # side-road edge points reach the course edge: small triangles in the junction corners
     # grid points too close to the corridor rings
     keep &= ~((K == 3) & (dd < 48))
     P, Hh, K, dd, ii = P[keep], Hh[keep], K[keep], dd[keep], ii[keep]
@@ -1075,14 +1121,21 @@ def build_terrain(VE):
     P, Hh, K, dd, ii = P[keep], Hh[keep], K[keep], dd[keep], ii[keep]
     # heights
     hd = dem_h(P[:, 0], P[:, 1])
-    edge_h = H[ii] + road_y(HW[ii], HW[ii]) - 0.10
-    t = np.clip((dd - (HW[ii] + VERGE)) / 32.0, 0, 1); t = t * t * (3 - 2 * t)
-    t = np.where(BRIDGE_D[ii], 1.0, t)
-    hh = edge_h * (1 - t) + hd * t
+    far_ = (K == 3) & (dd > 280)     # coarse 40 m grid: mean of the DTM over the cell (a single 10 m sample aliases on steep slopes)
+    if far_.any():
+        acc_ = np.zeros(far_.sum())
+        for ox_ in (-15.0, -5.0, 5.0, 15.0):
+            for oz_ in (-15.0, -5.0, 5.0, 15.0):
+                acc_ += dem_h(P[far_, 0] + ox_, P[far_, 1] + oz_)
+        hd[far_] = acc_ / 16.0
+    hh = corridor_h(P[:, 0], P[:, 1], hd)[0]
     # shallow ditch right outside the verge
     ditch = np.exp(-((dd - (HW[ii] + VERGE + 1.2)) / 0.7) ** 2) * 0.25
     hh -= ditch
     Hh = np.where(K == 1, Hh, hh)
+    kd_s, Ys_, Ws_ = side_strip_index()
+    if kd_s is not None:            # cut / fill along the side roads (see side_ground)
+        Hh = side_ground(P, Hh, K)
     if ROUNDABOUTS:
         for rb in ROUNDABOUTS:
             if rb.get('bridge'): continue
@@ -1162,6 +1215,16 @@ def build_terrain(VE):
         for q in [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
             dq = np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1])
             inside |= (dq > rb['r'] - 3.0) & (dq < rb['r'] + 3.0)       # long slivers across the ring
+    if kd_s is not None:            # the side road surface covers the ground under it: inside its real outline only
+        from matplotlib.path import Path as _MPath           # (not around its ends: no hole in a junction corner)
+        for st in SIDE_STRIPS:
+            if st['bridge']: continue
+            n_ = len(st['q']); w_ = st['wdt'] - 0.3
+            if n_ < 2 or w_ <= 0: continue
+            poly_ = np.r_[st['q'] + st['lf'] * w_, (st['q'] - st['lf'] * w_)[::-1]]
+            lo_, hi_ = poly_.min(0), poly_.max(0)
+            cand_ = np.where((c[:, 0] >= lo_[0]) & (c[:, 0] <= hi_[0]) & (c[:, 1] >= lo_[1]) & (c[:, 1] <= hi_[1]))[0]
+            if len(cand_): inside[cand_[_MPath(poly_).contains_points(c[cand_])]] = True
     tri = tri[~inside]
     # remove slivers spanning both sides of road (long edges over road)
     P3 = np.c_[P[:, 0], Hh, P[:, 1]]
@@ -1191,6 +1254,12 @@ def build_terrain(VE):
     ccd, cci = road_dist(c[:, 0], c[:, 1])
     above = tp[:, :, 1].mean(1) - H[cci] > 1.2
     rock = (ny < 0.60) | ((ny < 0.80) & above & (ccd < 22))
+    kd_s, _, Ws_ = side_strip_index()
+    if kd_s is not None:            # a low cut / fill along a side road is a grass bank, not a rock patch
+        dsr_, isr_ = kd_s.query(c, distance_upper_bound=40.0)
+        near_ = np.isfinite(dsr_) & (dsr_ < Ws_[np.minimum(isr_, len(Ws_) - 1)] + 10.0)
+        low_ = (tp[:, :, 1].max(1) - tp[:, :, 1].min(1)) < 2.5
+        rock &= ~(near_ & low_)
     mats_by_tri[rock] = 'rock'
     global ROCK_TRIS
     ROCK_TRIS = (tp[rock].mean(1), ccd[rock], fn[rock])
@@ -1318,6 +1387,10 @@ def build_trees(LU):
     A = np.concatenate(items)
     if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # no trees on a roundabout (island, asphalt, edges) or on its ramps
         A = A[(pkg_sdf(A[:, 0], A[:, 1]) > 3.0) & (ramp_dist(A[:, 0], A[:, 1])[0] > 6.0)]
+    kd_s, _, Ws_ = side_strip_index()
+    if kd_s is not None:            # no trees on the side roads either
+        ds_, is_ = kd_s.query(A[:, :2], distance_upper_bound=30.0)
+        A = A[~(np.isfinite(ds_) & (ds_ < Ws_[np.minimum(is_, len(Ws_) - 1)] + 1.8))]
     Y = terrain_h(A[:, 0], A[:, 1])
     n = len(A); print('trees', n)
     SPR = json.load(open(os.path.join(ROOT, 'data', 'tree_atlas.json')))
@@ -2230,6 +2303,9 @@ def min_rect(poly):
     return c, e, nrm, a, b, area
 
 
+BUILDING_QA = []        # outline and base heights of every building (checked against the final terrain by check_terrain.py)
+
+
 def build_buildings():
     groups = {}
     def G_(key): return groups.setdefault(key, [[], [], [], []])
@@ -2259,7 +2335,11 @@ def build_buildings():
         except Exception: levels = (1 if area < 70 else int(hr.choice([2, 2, 2, 3]))) if not rustic else 1
         levels = max(1, int(math.ceil(levels - 0.01)))
         floor_h = 2.9 if not rustic else hr.uniform(4.0, 5.5)
-        yb = terrain_h(poly[:, 0], poly[:, 1]); y0 = yb.min() - 0.6; ybase = min(yb.mean() + 0.35, yb.min() + 1.2)
+        # ground along the whole outline (every 0.5 m), not only at the corners: a wall never spans a dip in the air
+        yd = terrain_h(dense[:, 0], dense[:, 1]); yb = terrain_h(poly[:, 0], poly[:, 1])
+        y0 = min(yd.min(), yb.min()) - 0.6; ybase = min(float(np.median(yd)) + 0.35, float(yd.min()) + 1.2)
+        BUILDING_QA.append(dict(id=str(wid), y0=float(y0), ybase=float(ybase), y0_corners=float(yb.min() - 0.6),
+                                outline=dense[::2].round(2).tolist()))
         yt = ybase + floor_h * levels + 0.25
         sgn = np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1])
         if sgn < 0: poly = poly[::-1]          # so that (dz, 0, -dx) of each edge points OUT of the building
@@ -2492,9 +2572,18 @@ def build_guardrails():
 
 
 # ============================================================== side roads (junctions)
-def build_side_roads():
-    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB(), 'road_dirt': MB()}; cnt = 0; SK = MB()
-    pref = lambda m: '1DIRT_SIDE' if m == 'road_dirt' else '1ROAD_SIDE'
+SIDE_STRIPS = []      # side roads planned before the terrain (the ground is shaped around them), built after it
+
+
+def ground0(X, Z):
+    """ground height before the terrain mesh exists: DTM blended into the course edges like build_terrain does"""
+    X = np.atleast_1d(np.asarray(X, float)); Z = np.atleast_1d(np.asarray(Z, float))
+    return corridor_h(X, Z, dem_h(X, Z))[0]
+
+
+def plan_side_roads():
+    """centreline, cross-section and height of every side road piece, before the terrain is built"""
+    SIDE_STRIPS.clear()
     course_ways = set(names0[s][2] for s in SEG)
     for wid, w in WAYS.items():
         t = w['tags']
@@ -2536,16 +2625,15 @@ def build_side_roads():
             while e + 1 < len(q) and ok[e + 1]: e += 1
             stub = (e - k < 3) and not any(k <= j_ <= e for j_ in snap) and \
                    any(rb.get('pkg') is not None for rb in ROUNDABOUTS) and pkg_sdf(q[k:e + 1, 0], q[k:e + 1, 1]).min() < 3.0
+            # a short piece cut at both ends (a road squeezed between two legs of the course): it would float on its own
+            stub |= (e - k < 6) and k > 0 and e < len(q) - 1 and not any(k <= j_ <= e for j_ in snap)
             if e > k and not stub:          # (stub: a few metres of road left between a roundabout and something else)
                 seg = slice(k, e + 1); n = e - k + 1
                 l_ = q[seg] + lf[seg] * wdt; r_ = q[seg] - lf[seg] * wdt
                 qs = q[seg]; dds, iis = road_dist(qs[:, 0], qs[:, 1])
-                # smooth profile along the street (draping on the coarse terrain triangles made it bumpy),
-                # then lift where the ground would poke through the edges
-                yt = terrain_h(qs[:, 0], qs[:, 1])
-                ye = np.maximum(terrain_h(l_[:, 0], l_[:, 1]), terrain_h(r_[:, 0], r_[:, 1]))
-                y = gaussian_filter1d(yt, 5, mode='nearest') if n > 3 else yt
-                y = np.maximum(y, gaussian_filter1d(np.maximum(yt, ye), 2, mode='nearest') - 0.10) + 0.07
+                # smooth profile along the street; the terrain is shaped around it afterwards (cut / fill at the edges)
+                yt = ground0(qs[:, 0], qs[:, 1])
+                y = (gaussian_filter1d(yt, 5, mode='nearest') if n > 3 else yt) + 0.07
                 # junction: last 12 m meet the course edge height (no step)
                 edge = H[iis] + road_y(HW[iis], HW[iis]) - 0.025
                 tb = np.clip((dds - (HW[iis] + VERGE * 0.3)) / 15.0, 0, 1); tb = tb * tb * (3 - 2 * tb)
@@ -2578,19 +2666,64 @@ def build_side_roads():
                 mname = ('road_centre' if (t['highway'] in ('primary', 'secondary', 'tertiary') or wdt >= 3.0) and not rb_way
                          else 'road_edge' if wdt >= 2.5 or rb_way else 'road_side')
                 if is_unpaved(t) and not rb_way: mname = 'road_dirt'          # dirt: no painted lines, DIRT physics
-                mb = MBS[mname]
-                mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
-                for e_, sd_, ye_ in ((l_, 1, P[:n, 1]), (r_, -1, P[n:, 1])):   # skirt down to the ground on both edges (no see-through gap)
-                    top = np.c_[e_[:, 0], ye_, e_[:, 1]]
-                    bot = np.c_[e_[:, 0] + lf[seg, 0] * sd_ * 0.35, ye_ - 0.7, e_[:, 1] + lf[seg, 1] * sd_ * 0.35]
-                    Ps = np.r_[top, bot]; Is = []
-                    for j in range(n - 1): Is += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
-                    out = np.c_[lf[seg, 0] * sd_, np.full(n, 0.4), lf[seg, 1] * sd_]
-                    Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
-                    SK.add(Ps, np.r_[out, out], np.c_[np.r_[sl_[seg], sl_[seg]] / 6, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
-                if mb.nv > 50000:
-                    NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
+                SIDE_STRIPS.append(dict(q=qs.copy(), lf=lf[seg].copy(), sl=sl_[seg].copy(), wdt=wdt, P=P, UV=UV, I=I, mname=mname,
+                                        bridge=t.get('bridge') not in (None, 'no') or t.get('tunnel') not in (None, 'no')))
             k = e + 1
+    print('side roads planned: %d pieces, %.1f km' % (len(SIDE_STRIPS), sum(len(s_['q']) for s_ in SIDE_STRIPS) * 2.0 / 1000))
+
+
+def side_strip_index(with_ids=False):
+    """KD-tree over side-road centreline points (not bridges): (tree, height, half width[, strip id, index in strip])"""
+    st = [s_ for s_ in SIDE_STRIPS if not s_['bridge']]
+    if not st: return (None,) * (5 if with_ids else 3)
+    Q = np.concatenate([s_['q'] for s_ in st]); n_ = [len(s_['q']) for s_ in st]
+    Y = np.concatenate([(s_['P'][:len(s_['q']), 1] + s_['P'][len(s_['q']):, 1]) / 2 for s_ in st])
+    Wd = np.concatenate([np.full(m, s_['wdt']) for m, s_ in zip(n_, st)])
+    if not with_ids: return cKDTree(Q), Y, Wd
+    sid_ = np.concatenate([np.full(m, k_) for k_, m in enumerate(n_)]); six_ = np.concatenate([np.arange(m) for m in n_])
+    return cKDTree(Q), Y, Wd, sid_, six_
+
+
+def side_ground(P, base, K=None):
+    """ground shaped around the side roads: 6 cm under the edges, back to `base` over 9 m. Two different roads close
+    to each other (parallel streets on a slope) both pull, weighted: no jump half way between them."""
+    kd_s, Ys_, Ws_, sid_, six_ = side_strip_index(with_ids=True)
+    if kd_s is None: return base
+    kq = min(24, len(Ys_))
+    dk, ik = kd_s.query(P, k=kq, distance_upper_bound=40.0)
+    fin = np.isfinite(dk); ik = np.minimum(ik, len(Ys_) - 1)
+    i1 = ik[:, 0]; d1 = np.where(fin[:, 0], dk[:, 0], np.inf)
+    other = fin & ((sid_[ik] != sid_[i1][:, None]) | (np.abs(six_[ik] - six_[i1][:, None]) > 8))
+    has2 = other.any(1); j2 = np.argmax(other, 1); r_ = np.arange(len(P))
+    d2 = np.where(has2, dk[r_, j2], np.inf); i2 = np.where(has2, ik[r_, j2], i1)
+    def pull(d_, i_):
+        t = np.clip((d_ - Ws_[i_] - 0.3) / 9.0, 0, 1); t = t * t * (3 - 2 * t)
+        return np.where(np.isfinite(d_), 1 - t, 0.0), Ys_[i_] - 0.06
+    w1, e1 = pull(d1, i1); w2, e2 = pull(d2, i2)
+    w2 = np.where(d2 < Ws_[i2] + 0.3, 1.0, w2) * (w1 < 0.999)        # on the road itself only that road counts
+    w2 = np.where(w1 >= 0.999, 0.0, w2)
+    h = base + (w1 * (e1 - base) + w2 * (e2 - base)) / np.maximum(w1 + w2, 1.0)
+    return h if K is None else np.where(K == 1, base, h)
+
+
+def build_side_roads():
+    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB(), 'road_dirt': MB()}; cnt = 0; SK = MB()
+    pref = lambda m: '1DIRT_SIDE' if m == 'road_dirt' else '1ROAD_SIDE'
+    for st in SIDE_STRIPS:
+        P, UV, I, mname, lf, sl = st['P'], st['UV'], st['I'], st['mname'], st['lf'], st['sl']; n = len(st['q'])
+        l_, r_ = P[:n, [0, 2]], P[n:, [0, 2]]
+        mb = MBS[mname]
+        mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
+        for e_, sd_, ye_ in ((l_, 1, P[:n, 1]), (r_, -1, P[n:, 1])):   # skirt down to the ground on both edges (no see-through gap)
+            top = np.c_[e_[:, 0], ye_, e_[:, 1]]
+            bot = np.c_[e_[:, 0] + lf[:, 0] * sd_ * 0.35, ye_ - 0.7, e_[:, 1] + lf[:, 1] * sd_ * 0.35]
+            Ps = np.r_[top, bot]; Is = []
+            for j in range(n - 1): Is += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
+            out = np.c_[lf[:, 0] * sd_, np.full(n, 0.4), lf[:, 1] * sd_]
+            Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
+            SK.add(Ps, np.r_[out, out], np.c_[np.r_[sl, sl] / 6, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
+        if mb.nv > 50000:
+            NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
     for mname, mb in MBS.items():
         if mb.nv: NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1
     if SK.nv:
@@ -2946,6 +3079,7 @@ def main():
 
     plan_roundabouts()
     VE = build_road()
+    plan_side_roads()
     LU, _, _ = build_terrain(VE)
     build_far()
     build_side_roads()
@@ -2976,6 +3110,9 @@ def main():
     np.savez(os.path.join(ROOT, 'build', 'centerline.npz'), CX=CX, CZ=CZ, H=H, HW=HW, S=S, I_START=I_START, I_FINISH=I_FINISH)
     np.savez(os.path.join(ROOT, 'build', 'tracks', TRACK_ID + '_centerline.npz'), CX=CX, CZ=CZ, H=H, H_dtm=H_src, HW=HW, S=S,
              I_START=I_START, I_FINISH=I_FINISH, KAPPA=KAPPA, BRIDGE=BRIDGE, name=CFG['name'])
+    json.dump({'buildings': BUILDING_QA, 'side_roads': [dict(wdt=st['wdt'], bridge=st['bridge'], q=st['q'].round(2).tolist())
+                                                      for st in SIDE_STRIPS]},
+              open(OUT.rstrip('/\\') + '_qa.json', 'w'))       # for tools/check_terrain.py
     print('track built ->', OUT, 'nodes', len(NODES_OUT))
 
 

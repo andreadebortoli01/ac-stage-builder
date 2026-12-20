@@ -13,7 +13,7 @@ def _bundle_deps():
     import PIL.Image, PIL.ImageDraw, PIL.ImageFont, PIL.ImageFilter  # noqa
     import requests, pyproj, tifffile, matplotlib, matplotlib.pyplot, matplotlib.path  # noqa
     import xml.etree.ElementTree, heapq, struct, glob, shutil, winreg, http.server  # noqa
-    import kn5, dds, pacenotes, paths, textures  # noqa
+    import kn5, dds, pacenotes, paths, textures, check_terrain  # noqa
 
 
 if __name__ == '__main__':
