@@ -412,7 +412,7 @@ for _rb in ROUNDABOUTS:
         coef = np.array([0.0, 0.0, _rb['h']])
     _rb['plane'] = coef
     plane_h = coef[0] * (CX - _rb['c'][0]) + coef[1] * (CZ - _rb['c'][1]) + coef[2]
-    _w = np.clip((_rb['r'] + 22 - _d) / 18.0, 0, 1); _w = _w * _w * (3 - 2 * _w)
+    _w = np.clip((_rb['r'] + 34 - _d) / 30.0, 0, 1); _w = _w * _w * (3 - 2 * _w)     # 30 m vertical transition into the ring
     H = H * (1 - _w) + plane_h * _w
 
 
@@ -882,6 +882,10 @@ def build_road():
     if not RB_PLANNED or not ROUNDABOUTS: apex &= ~ring_zone(30.0)[seg]        # (old rings: arms keep their painted edge lines)
     mats_ = np.where(apex, 'road_apex', np.where(centre[seg], 'road_centre', 'road_edge'))
     inring = COVERED[seg] | COVERED[np.minimum(seg + 1, NS - 1)]       # replaced by the roundabout package
+    if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):
+        # course vertices lying on the package asphalt (unfolded hairpin edges): just under it, never on top, never a hole
+        sv_ = pkg_sdf(Pall[:, 0], Pall[:, 2]); un_ = sv_ < -0.2
+        if un_.any(): Pall[un_, 1] = np.minimum(Pall[un_, 1], pkg_h(Pall[un_, 0], Pall[un_, 2]) - 0.06)
     mats_ = np.where(inring, 'skip', mats_)
     cnt = 0
     for mname in ('road_centre', 'road_edge', 'road_apex'):   # 'skip' (inside rings) is not built
@@ -1556,8 +1560,11 @@ def plan_roundabouts():
         # --- course arms: where the course enters / leaves the ring
         d = np.hypot(CX - c[0], CZ - c[1]); idx = np.where(d < Ro)[0]
         if len(idx):
-            for run in np.split(idx, np.where(np.diff(idx) > 1)[0] + 1):
-                a, b = int(run[0]), int(run[-1])
+            runs_ = []
+            for run in np.split(idx, np.where(np.diff(idx) > 1)[0] + 1):     # leaves and re-enters the ring soon: one pass
+                if runs_ and S[run[0]] - S[runs_[-1][1]] < 2 * RB_LA_COURSE + 4: runs_[-1][1] = int(run[-1])
+                else: runs_.append([int(run[0]), int(run[-1])])
+            for a, b in runs_:
                 COVERED[a:b + 1] = True
                 for side, anchor in ((-1, a), (1, b)):
                     i = anchor
@@ -1645,7 +1652,9 @@ def plan_roundabouts():
                 i_lo = np.clip(np.floor(fi).astype(int), 0, NS - 2); fr_ = fi - i_lo
                 Hf = H[i_lo] * (1 - fr_) + H[i_lo + 1] * fr_; Sf = S[i_lo] * (1 - fr_) + S[i_lo + 1] * fr_
                 ii_ = np.clip(np.round(fi).astype(int), 0, NS - 1)
-                s_ = np.clip(np.abs(Sf - S[a_['idx'][0]]) / max(a_['La'], 1e-3), 0, 1)       # along the course
+                # the course is already blended into the ring plane (equal inside r + 4): the ring keeps its plane,
+                # outside it the asphalt follows the course - no second ramp along the arm
+                s_ = np.clip((dc - (Ro - 0.5)) / 3.0, 0, 1)
                 o_ = (G[:, 0] - CX[ii_]) * LEFT[ii_, 0] + (G[:, 1] - CZ[ii_]) * LEFT[ii_, 1]
                 tgt = Hf + road_y(o_, HW[ii_])
                 a_['hE'] = float(H[a_['i_e']] + road_y(0.0, HW[a_['i_e']]))
