@@ -84,6 +84,15 @@ def node_xz(n):
 # graph for routing
 G = {}; WNAME = {}
 ROADT = ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'service', 'living_street', 'track')
+UNPAVED = {'unpaved', 'gravel', 'fine_gravel', 'compacted', 'dirt', 'earth', 'ground', 'grass', 'sand', 'mud', 'pebblestone',
+           'rock', 'woodchips', 'grass_paver', 'clay'}
+
+
+def is_unpaved(t):
+    """OSM tags -> dirt road? surface= decides; with no surface a 'track' is dirt unless tracktype=grade1 (solid/paved)"""
+    sf = (t.get('surface') or '').split(';')[0].strip()
+    if sf: return sf in UNPAVED
+    return t.get('highway') == 'track' and t.get('tracktype') != 'grade1'
 for wid, w in WAYS.items():
     t = w['tags']
     if t.get('highway') not in ROADT: continue
@@ -258,6 +267,11 @@ KAPPA = gaussian_filter1d(dT / STEP, 2)
 
 # widths by road
 HWY = {s_: WAYS[names0[s_][2]]['tags'].get('highway', '') for s_ in set(SEG)}
+_dirt = np.array([is_unpaved(WAYS[names0[s_][2]]['tags']) for s_ in SEG])
+if _dirt.any():   # the stage itself is always built as asphalt: say where OSM has it unpaved
+    _r = np.split(np.where(_dirt)[0], np.where(np.diff(np.where(_dirt)[0]) > 1)[0] + 1)
+    print('WARNING: OSM marks %.0f m of the course as unpaved (built as asphalt): %s' % (_dirt.sum() * STEP, ', '.join(
+        '%s km %.2f-%.2f' % (names0[SEG[r[0]]][0] or 'unnamed', r[0] * STEP / 1000, r[-1] * STEP / 1000) for r in _r)))
 def width_for(seg):
     name, ref, wid = names0[seg]
     t = WAYS[wid]['tags']
@@ -1393,7 +1407,7 @@ def build_pads():
         P3 = np.c_[Q[:, 0], y, Q[:, 1]]
         I = orient_up(P3, tri.reshape(-1))
         mat_ = 'pad_gravel' if kind == 'gravel' else 'road_side'
-        add_node('1ROAD_PAD_%d' % k_, P3, vnormals(P3, I), np.c_[P3[:, 0] / 6, P3[:, 2] / 6], I, mat_)
+        add_node(('1DIRT_PAD_%d' if kind == 'gravel' else '1ROAD_PAD_%d') % k_, P3, vnormals(P3, I), np.c_[P3[:, 0] / 6, P3[:, 2] / 6], I, mat_)
     print('pads', len(PADS))
 
 
@@ -2131,7 +2145,8 @@ def build_guardrails():
 
 # ============================================================== side roads (junctions)
 def build_side_roads():
-    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB()}; cnt = 0; SK = MB()
+    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB(), 'road_dirt': MB()}; cnt = 0; SK = MB()
+    pref = lambda m: '1DIRT_SIDE' if m == 'road_dirt' else '1ROAD_SIDE'
     course_ways = set(names0[s][2] for s in SEG)
     for wid, w in WAYS.items():
         t = w['tags']
@@ -2187,6 +2202,7 @@ def build_side_roads():
                 I = orient_up(P, np.array(I))
                 mname = ('road_centre' if (t['highway'] in ('primary', 'secondary', 'tertiary') or wdt >= 3.0) and not rb_way
                          else 'road_edge' if wdt >= 2.5 or rb_way else 'road_side')
+                if is_unpaved(t) and not rb_way: mname = 'road_dirt'          # dirt: no painted lines, DIRT physics
                 mb = MBS[mname]
                 mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
                 for e_, sd_ in ((l_, 1), (r_, -1)):          # skirt down to the ground on both edges (no see-through gap)
@@ -2198,10 +2214,10 @@ def build_side_roads():
                     Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
                     SK.add(Ps, np.r_[out, out], np.c_[np.r_[sl_[seg], sl_[seg]] / 6, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
                 if mb.nv > 50000:
-                    NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
+                    NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
             k = e + 1
     for mname, mb in MBS.items():
-        if mb.nv: NODES_OUT.append(kn5.Node('1ROAD_SIDE_%02d' % cnt, mesh=mb.mesh(mname))); cnt += 1
+        if mb.nv: NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1
     if SK.nv:
         Pk = np.concatenate(SK.p); Ik = np.concatenate(SK.i).astype(np.int64); Nk = np.concatenate(SK.n); Uk = np.concatenate(SK.uv)
         for k, (used, inv) in enumerate(chunk_by_xy(Pk, Ik, 300.0)):
@@ -2319,6 +2335,23 @@ VIBRATION_GAIN=0
 VIBRATION_LENGTH=0
 _EXT_SURFACE_TYPE=ASPHALT
 _EXT_SURFACE_TYPE_MODIFIER=REGULAR
+
+[SURFACE_1]
+KEY=DIRT
+FRICTION=0.80
+DAMPING=0.02
+WAV=
+WAV_PITCH=0
+FF_EFFECT=NULL
+DIRT_ADDITIVE=0
+BLACK_FLAG_TIME=0
+IS_VALID_TRACK=1
+SIN_HEIGHT=0.006
+SIN_LENGTH=0.6
+IS_PITLANE=0
+VIBRATION_GAIN=0.3
+VIBRATION_LENGTH=0.5
+_EXT_SURFACE_TYPE=GRAVEL
 ''')
     W_(os.path.join(D, 'lighting.ini'), '[LIGHTING]\nSUN_PITCH_ANGLE=40\nSUN_HEADING_ANGLE=-30\n')
     write_ai_and_notes(W_)
@@ -2461,7 +2494,7 @@ SHAPE_TIDY=0.3
 PUDDLES_MATERIALS=%s
 PUDDLES_AMOUNT=0.5
 SOAKING_MATERIALS=plinth, %s
-ROUGH_MATERIALS=%s, rock, pad_gravel
+ROUGH_MATERIALS=%s, rock, pad_gravel, road_dirt
 LINES_MATERIALS=line
 ''' % (la0, lo0, ', '.join(grass), ', '.join(roads + ['plinth', 'armco'] + [m for m in mats if m.startswith(('facade', 'rustic'))]),
        ', '.join(roads), ', '.join(m for m in mats if m.startswith(('facade', 'rustic'))), ', '.join(grass)))
@@ -2494,6 +2527,8 @@ def main():
     mat('road_centre', 'asphalt_centre.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
     mat('road_edge', 'asphalt_edge.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
     mat('road_side', 'asphalt_side.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.05)
+    TEX['dirt_road.dds'] = tex_tileable((118, 100, 78), (170, 152, 124), 1.0, 47, 512, gravel_extra)
+    mat('road_dirt', 'dirt_road.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.02)
     TEX['asphalt_apex.dds'] = tex_tileable((66, 66, 68), (88, 88, 89), 0.9, 43, 512, gravel_extra)
     mat('road_apex', 'asphalt_apex.dds', ksAmbient=0.42, ksDiffuse=0.42, ksSpecular=0.08, ksSpecularEXP=20.0)
     mat('verge', 'verge.dds')
