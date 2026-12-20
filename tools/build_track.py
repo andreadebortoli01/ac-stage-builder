@@ -879,7 +879,7 @@ def build_road():
     Iall = orient_up(Pall, strip_tris(NS, ncs)).reshape(-1, 3)
     seg = np.arange(len(Iall)) // (2 * (ncs - 1))
     apex = FOLDED[seg] | FOLDED[np.minimum(seg + 1, NS - 1)]
-    apex &= ~ring_zone(30.0)[seg]        # arms of a roundabout keep their painted edge lines
+    if not RB_PLANNED or not ROUNDABOUTS: apex &= ~ring_zone(30.0)[seg]        # (old rings: arms keep their painted edge lines)
     mats_ = np.where(apex, 'road_apex', np.where(centre[seg], 'road_centre', 'road_edge'))
     inring = COVERED[seg] | COVERED[np.minimum(seg + 1, NS - 1)]       # replaced by the roundabout package
     mats_ = np.where(inring, 'skip', mats_)
@@ -906,9 +906,12 @@ def build_road():
             dy = road_y(HW, HW) - np.array([0.0, 0.03, 0.10])[j]
             rows.append(unfold(np.c_[CX + LEFT[:, 0] * oc, H + dy, CZ + LEFT[:, 1] * oc], T))
         Pv = np.stack(rows, 1)
-        RZv = COVERED.copy()
-        if RZv.any():   # inside a roundabout the verge is collapsed onto the road edge (hidden under the ring)
-            Pv[RZv, 0] = Pv[RZv, 0] - np.array([0, 0.5, 0]); Pv[RZv, 1] = Pv[RZv, 0]; Pv[RZv, 2] = Pv[RZv, 0]
+        cov_ = np.where(COVERED)[0]
+        if len(cov_):   # inside a roundabout package: the verge ends exactly at the arm end (zero-area quads, dropped)
+            for run in np.split(cov_, np.where(np.diff(cov_) > 1)[0] + 1):
+                a0, b0 = int(run[0]), int(run[-1]); mid = (a0 + b0) // 2
+                if a0 > 0: Pv[a0:mid + 1] = Pv[a0 - 1]
+                if b0 < NS - 1: Pv[mid + 1:b0 + 1] = Pv[b0 + 1]
         VE[side] = Pv[:, -1]
         # skirt hanging below the verge edge: hides any crack between road and terrain (non-physical)
         top = Pv[:, -1]; bot = top - np.array([0, 1.8, 0])
@@ -1032,11 +1035,20 @@ def build_terrain(VE):
         if pk is not None:          # ground rings following the package outline (arms and fillets included)
             import contourpy
             cg_ = contourpy.contour_generator(pk['xs'], pk['zs'], pk['sdf'])
-            for lev in (0.4, 1.5, 4.0, 8.0):
+            for lev in (-0.3, 0.4, 1.5, 4.0, 8.0, 12.0, 18.0, 26.0):
                 for l_ in cg_.lines(lev):
                     if len(l_) < 3: continue
                     q_ = _resample(np.asarray(l_), 1.5)[0]
                     pts.append(q_); hs.append(np.full(len(q_), np.nan)); kind.append(np.full(len(q_), 4))
+            for a_ in pk['arms']:             # dense ground along the ramps of the side arms
+                rp = a_.get('ramp')
+                if rp is None or len(rp['p']) < 2: continue
+                tg_ = np.gradient(rp['p'], axis=0); tg_ /= np.linalg.norm(tg_, axis=1, keepdims=True) + 1e-9
+                nl_ = np.c_[tg_[:, 1], -tg_[:, 0]]
+                for o_ in (a_['hw'] + 0.3, a_['hw'] + 2.0, a_['hw'] + 5.0, a_['hw'] + 9.0):
+                    for sg_ in (1, -1):
+                        q_ = rp['p'][::2] + nl_[::2] * o_ * sg_
+                        pts.append(q_); hs.append(np.full(len(q_), np.nan)); kind.append(np.full(len(q_), 4))
     P = np.concatenate(pts); Hh = np.concatenate(hs); K = np.concatenate(kind)
     if BRIDGE_D.any():   # no verge-edge / corridor points along bridges: the valley stays under the deck
         dd_b, ii_b = road_dist(P[:, 0], P[:, 1])
@@ -1081,7 +1093,7 @@ def build_terrain(VE):
             hv = Hh[nk]; hv[near] = href * (1 - t_) + hv[near] * t_; Hh[nk] = hv
     for rb in ROUNDABOUTS:      # earth fill under / around each ring (raise only): a ring never floats over a void
         cf = rb.get('plane')
-        if cf is None: continue
+        if cf is None or rb.get('pkg') is not None: continue
         nk = K != 1
         d = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
         m_ = nk & (d < rb['r'] + 40)
@@ -1096,10 +1108,17 @@ def build_terrain(VE):
     cap = H[ii] + road_y(HW[ii], HW[ii]) - np.where(BRIDGE_D[ii] & ~_nr, 1.5, 0.25)
     Hh = np.where(near_r, np.minimum(Hh, cap), Hh)
     if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # ground under / around the packages
-        sp_ = pkg_sdf(P[:, 0], P[:, 1]); m_ = (sp_ < 8.0) & (K != 1)
+        sp_ = pkg_sdf(P[:, 0], P[:, 1]); m_ = (sp_ < 30.0) & (K != 1)
         if m_.any():
-            hp_ = pkg_h(P[m_, 0], P[m_, 1])
-            Hh[m_] = np.minimum(Hh[m_], hp_ - 0.25 + 0.4 * np.maximum(sp_[m_] - 1.0, 0))
+            hp_ = pkg_h(P[m_, 0], P[m_, 1]); sv = sp_[m_]
+            Hh[m_] = np.maximum(Hh[m_], hp_ - 0.3 - 0.55 * np.maximum(sv, 0))          # embankment: never a void under the edge
+            cap_ = np.where(sv < -0.1, hp_ - 0.25, hp_ - 0.06 + 0.4 * np.maximum(sv - 1.0, 0))   # cut: never above the asphalt
+            Hh[m_] = np.minimum(Hh[m_], cap_)
+        rd_, ry_, rhw_ = ramp_dist(P[:, 0], P[:, 1]); m_ = (rd_ < rhw_ + 14) & (K != 1)
+        if m_.any():
+            ex_ = np.maximum(rd_[m_] - rhw_[m_] - 0.3, 0)
+            Hh[m_] = np.maximum(Hh[m_], ry_[m_] - 0.3 - 0.6 * ex_)
+            Hh[m_] = np.minimum(Hh[m_], ry_[m_] - 0.12 + 0.5 * ex_)
     for rb in ROUNDABOUTS:
         if rb.get('pkg') is not None: continue
         dr_ = np.hypot(P[:, 0] - rb['c'][0], P[:, 1] - rb['c'][1])
@@ -1129,9 +1148,9 @@ def build_terrain(VE):
     for rb in ROUNDABOUTS:
         if rb.get('pkg') is not None:           # the package asphalt covers it (island excluded)
             Ri_ = rb['pkg']['Ri']
-            inside |= (pkg_sdf(c[:, 0], c[:, 1]) < -0.05) & (np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > Ri_)
+            inside |= (pkg_sdf(c[:, 0], c[:, 1]) < -0.25) & (np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > Ri_ + 0.25)
             for q in [(tp2[:, a_] + tp2[:, b_]) / 2 for a_, b_ in ((0, 1), (1, 2), (2, 0))]:
-                inside |= (pkg_sdf(q[:, 0], q[:, 1]) < -0.3) & (np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > Ri_ + 0.3)
+                inside |= (pkg_sdf(q[:, 0], q[:, 1]) < -0.6) & (np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > Ri_ + 0.3)
             continue
         inside &= np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1]) > rb['r'] + 7.0
         dq = np.hypot(c[:, 0] - rb['c'][0], c[:, 1] - rb['c'][1])
@@ -1293,6 +1312,8 @@ def build_trees(LU):
             n = sel.sum()
             items.append(np.c_[bx[sel], bz[sel], rng.uniform(1.6, 3.5, n), rng.choice([0, 1], n), np.ones(n)])
     A = np.concatenate(items)
+    if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # no trees on a roundabout (island, asphalt, edges) or on its ramps
+        A = A[(pkg_sdf(A[:, 0], A[:, 1]) > 3.0) & (ramp_dist(A[:, 0], A[:, 1])[0] > 6.0)]
     Y = terrain_h(A[:, 0], A[:, 1])
     n = len(A); print('trees', n)
     SPR = json.load(open(os.path.join(ROOT, 'data', 'tree_atlas.json')))
@@ -1468,6 +1489,7 @@ def build_pads():
 # splitter islands, give-way and centre lines, edge lines that follow the fillets. The course and the side roads are cut
 # at the end of each arm (E) and join it there at the same height.
 RB_LA_COURSE, RB_LA_SIDE, RB_FILLET, RB_RES = 14.0, 12.0, 5.0, 0.2
+RB_GRADE, RB_RAMP = 0.12, 70.0      # side arms: max grade, and length of the ramp that leads the road back to the ground
 COVERED = np.zeros(NS, bool)      # course samples replaced by a roundabout package (course road mesh not built there)
 RB_PLANNED = False
 
@@ -1513,7 +1535,7 @@ def _arm_from_polyline(pl, c, Ro, La):
     db = q[min(jb + 4, len(q) - 1)] - q[jb]; ob = db / (np.linalg.norm(db) + 1e-9)
     inner = q[:jb + 1]; inner = inner[np.hypot(inner[:, 0] - c[0], inner[:, 1] - c[1]) > max(Ro - 5.0, 0.5)]
     poly = np.r_[inner, q[jb:je + 1]] if len(inner) else q[jb:je + 1]
-    return dict(B=q[jb], E=E, out=o, outB=ob, pl=poly, path=q[jb:je + 1], La=se - sb)
+    return dict(B=q[jb], E=E, out=o, outB=ob, pl=poly, path=q[jb:je + 1], La=se - sb, beyond=q[je:])
 
 
 def plan_roundabouts():
@@ -1526,7 +1548,7 @@ def plan_roundabouts():
         for n in w['nodes']: node_ways.setdefault(n, []).append(wid)
     C = np.c_[CX, CZ]
     for k_, rb in enumerate(ROUNDABOUTS):
-        c = np.asarray(rb['c'], float); r = rb['r']; Ro = r + 3.5; Ri = max(r - 3.5, 0.0)
+        c = np.asarray(rb['c'], float); r = rb['r']; Ro = r + 3.5; Ri = max(r - 3.75, 0.0)     # inner edge under the island kerb
         cf = rb.get('plane')
         plane = (lambda X, Z, cf=cf, c=c: cf[0] * (X - c[0]) + cf[1] * (Z - c[1]) + cf[2]) if cf is not None else \
                 (lambda X, Z, h=rb['h']: np.full(np.shape(X), h, float))
@@ -1560,7 +1582,7 @@ def plan_roundabouts():
                 for sd in (-1, 1):
                     if not (0 <= j + sd < len(ns)): continue
                     seq = ns[j::sd]; pts = [node_xz(m) for m in seq]; used = {wid}
-                    while len(pts) >= 2 and np.sum(np.linalg.norm(np.diff(np.array(pts), axis=0), axis=1)) < Ro + RB_LA_SIDE + 4:
+                    while len(pts) >= 2 and np.sum(np.linalg.norm(np.diff(np.array(pts), axis=0), axis=1)) < Ro + RB_LA_SIDE + RB_RAMP + 5:
                         end = seq[-1]; dir0 = np.array(pts[-1]) - np.array(pts[-2]); dir0 /= np.linalg.norm(dir0) + 1e-9
                         best = None
                         for w2 in node_ways.get(end, ()):
@@ -1580,12 +1602,23 @@ def plan_roundabouts():
                     arm = _arm_from_polyline(np.array(pts), c, Ro, RB_LA_SIDE)
                     if arm is None: continue
                     hw = side_hw(t)
-                    if any(np.linalg.norm(arm['B'] - a_['B']) < a_['hw'] + hw + 1.0 for a_ in arms): continue
+                    if any(np.linalg.norm(arm['B'] - a_['B']) < a_['hw'] + hw + 1.0 or
+                           np.linalg.norm(arm['E'] - a_['E']) < a_['hw'] + hw + 1.0 for a_ in arms): continue   # same road twice
                     ow = t.get('oneway') in ('yes', '1', 'true'); rev = t.get('oneway') == '-1'
-                    arm.update(hw=hw, course=False, twoway=not (ow or rev), inflow=((sd == -1) != rev) if (ow or rev) else None)
+                    arm.update(wids=set(used), hw=hw, course=False, twoway=not (ow or rev), inflow=((sd == -1) != rev) if (ow or rev) else None)
                     P0e = float(plane(arm['E'][0], arm['E'][1]))
                     he = float(dem_h(np.array([arm['E'][0]]), np.array([arm['E'][1]]))[0]) + 0.07
-                    arm['hE'] = float(np.clip(he, P0e - 0.08 * arm['La'], P0e + 0.08 * arm['La']))
+                    arm['hE'] = float(np.clip(he, P0e - 0.09 * arm['La'], P0e + 0.09 * arm['La']))     # smoothstep peak ~13.5 %
+                    # ramp beyond E: the road leaves the arm at hE and climbs / drops at most RB_GRADE until it meets the ground
+                    bq = arm['beyond']
+                    if len(bq) >= 2:
+                        bq, bs = _resample(bq, 1.0)
+                        yt = dem_h(bq[:, 0], bq[:, 1]) + 0.07
+                        if len(yt) > 5: yt = gaussian_filter1d(yt, 4, mode='nearest')
+                        yr = np.clip(yt, arm['hE'] - RB_GRADE * bs, arm['hE'] + RB_GRADE * bs)
+                        free = np.where(np.abs(yr - yt) < 0.05)[0]
+                        end = min(len(bs) - 1, (free[0] + 10) if len(free) else len(bs) - 1)
+                        arm['ramp'] = dict(p=bq[:end + 1], s=bs[:end + 1], y=yr[:end + 1])
                     arms.append(arm)
         # --- signed distance field (<0 = asphalt) and heights on a local grid
         R_ext = max([np.linalg.norm(a_['E'] - c) for a_ in arms] + [Ro]) + 8.0
@@ -1599,17 +1632,28 @@ def plan_roundabouts():
         P0 = plane(G[:, 0], G[:, 1]); acc = np.zeros(len(G)); ms = np.zeros(len(G))
         Cc = np.c_[CX, CZ]
         for a_, sa in zip(arms, arm_sdf):
-            m = np.clip(1 - np.maximum(sa, 0) / RB_FILLET, 0, 1)
-            s_ = np.clip(((G - a_['B']) @ a_['outB']) / max(a_['La'], 1e-3), 0, 1); tt = s_ * s_ * (3 - 2 * s_)
+            m = np.clip(1 - np.maximum(sa, 0) / (RB_FILLET * 2.5), 0, 1)       # gentle crossfall into the fillets
+            s_ = np.clip(((G - a_['B']) @ a_['outB']) / max(a_['La'], 1e-3), 0, 1)
             if a_['course']:
-                ids = a_['idx']; kd_ = cKDTree(Cc[ids]); ii_ = ids[kd_.query(G)[1]]
+                ids = np.sort(a_['idx']); kd_ = cKDTree(Cc[ids]); kk = kd_.query(G)[1]
+                # project on the course segment around the nearest sample: heights interpolated (no 2 m steps)
+                j0 = np.clip(kk - 1, 0, len(ids) - 2); fi = ids[kk].astype(float)
+                for jj in (j0, np.clip(kk, 0, len(ids) - 2)):
+                    A_ = Cc[ids[jj]]; B_ = Cc[ids[jj + 1]]; ab = B_ - A_; L2 = np.maximum((ab * ab).sum(1), 1e-9)
+                    tq = ((G - A_) * ab).sum(1) / L2; okq = (tq >= 0) & (tq <= 1)
+                    fi = np.where(okq, ids[jj] + tq * (ids[jj + 1] - ids[jj]), fi)
+                i_lo = np.clip(np.floor(fi).astype(int), 0, NS - 2); fr_ = fi - i_lo
+                Hf = H[i_lo] * (1 - fr_) + H[i_lo + 1] * fr_; Sf = S[i_lo] * (1 - fr_) + S[i_lo + 1] * fr_
+                ii_ = np.clip(np.round(fi).astype(int), 0, NS - 1)
+                s_ = np.clip(np.abs(Sf - S[a_['idx'][0]]) / max(a_['La'], 1e-3), 0, 1)       # along the course
                 o_ = (G[:, 0] - CX[ii_]) * LEFT[ii_, 0] + (G[:, 1] - CZ[ii_]) * LEFT[ii_, 1]
-                tgt = H[ii_] + road_y(o_, HW[ii_])
+                tgt = Hf + road_y(o_, HW[ii_])
                 a_['hE'] = float(H[a_['i_e']] + road_y(0.0, HW[a_['i_e']]))
             else:
                 tgt = np.full(len(G), a_['hE'])
-            acc += m * tt * (tgt - P0); ms += m
-        hgrid = P0 + acc / np.maximum(ms, 1.0)
+            tt = s_ * s_ * (3 - 2 * s_)
+            acc += m * tt * (tgt - P0); ms += m * tt
+        hgrid = P0 + acc / np.maximum(ms, 1.0)      # one arm: P0 + m*t*(target-P0); overlapping arms: weighted mean
         rb['pkg'] = dict(x0=xs[0], z0=zs[0], nx=len(xs), nz=len(zs), xs=xs, zs=zs, sdf=sdf.reshape(GX.shape),
                          h=hgrid.reshape(GX.shape), Ro=Ro, Ri=Ri, arms=arms)
         print('roundabout %d: package with %d arms (%d course, %d side)' % (k_, len(arms), sum(a_['course'] for a_ in arms),
@@ -1644,6 +1688,26 @@ def pkg_h(X, Z):
         s, inb = _pkg_sample(pk, 'sdf', X, Z); h, _ = _pkg_sample(pk, 'h', X, Z)
         sel = inb & (s < best); out[sel] = h[sel]; best[sel] = s[sel]
     return out
+
+
+def ramp_dist(X, Z):
+    """distance to the nearest side-arm ramp centreline, its height there and the arm half width"""
+    X = np.atleast_1d(np.asarray(X, float)); Z = np.atleast_1d(np.asarray(Z, float))
+    best = np.full(len(X), np.inf); yy = np.zeros(len(X)); hw = np.zeros(len(X))
+    for rb in ROUNDABOUTS:
+        for a_ in (rb.get('pkg') or {}).get('arms', []):
+            rp = a_.get('ramp')
+            if rp is None or len(rp['p']) < 2: continue
+            pp = rp['p']; d_, i_ = cKDTree(pp).query(np.c_[X, Z])
+            # height at the projection on the ramp centreline (not at the nearest 1 m sample)
+            i0_ = np.clip(i_ - 1, 0, len(pp) - 2); i1_ = np.clip(i_, 0, len(pp) - 2); yv = rp['y'][i_].astype(float)
+            for ia in (i0_, i1_):
+                A_ = pp[ia]; B_ = pp[ia + 1]; ab = B_ - A_; L2 = np.maximum((ab * ab).sum(1), 1e-9)
+                tq = ((np.c_[X, Z] - A_) * ab).sum(1) / L2
+                ok_ = (tq >= 0) & (tq <= 1)
+                yv = np.where(ok_, rp['y'][ia] + (rp['y'][ia + 1] - rp['y'][ia]) * np.clip(tq, 0, 1), yv)
+            sel = d_ < best; best[sel] = d_[sel]; yy[sel] = yv[sel]; hw[sel] = a_['hw']
+    return best, yy, hw
 
 
 def _ribbon(mb, pl, w, lift=0.03, closed=False):
@@ -2442,7 +2506,7 @@ def build_side_roads():
         wdt = 3.5 if rb_way else side_hw(t)
         de = extra_dist(q[:, 0], q[:, 1])
         ok = (dd > HW[ii] + VERGE * 0.3) & ((dd < 220) | (de < (400 if wid in EXTRA_WAYS else 120)))
-        if wid in course_ways: ok &= de < 30          # a course road reused by an extra road: only along that road
+        if wid in course_ways: ok &= (de < 30) & (dd > HW[ii] + wdt * 0.9)   # a course road reused by an extra road: only where it leaves the course
         for rb in ROUNDABOUTS:
             if rb.get('pkg') is None: ok &= np.hypot(q[:, 0] - rb['c'][0], q[:, 1] - rb['c'][1]) > rb['r'] + 3.0
         if any(rb.get('pkg') is not None for rb in ROUNDABOUTS): ok &= pkg_sdf(q[:, 0], q[:, 1]) > 0.2
@@ -2451,17 +2515,19 @@ def build_side_roads():
         snap = {}                 # this road starts at the end E of a roundabout arm: exact point, cross-section, height
         for rb in ROUNDABOUTS:
             for a_ in (rb.get('pkg') or {}).get('arms', []):
-                if a_['course']: continue
+                if a_['course'] or wid not in a_.get('wids', ()): continue      # only the road of this arm
                 dE = np.hypot(q[:, 0] - a_['E'][0], q[:, 1] - a_['E'][1]); j_ = int(np.argmin(dE))
                 if dE[j_] > 2.6 or abs(tg[j_] @ a_['out']) < 0.7: continue
                 q[j_] = a_['E']; nl_ = np.array([a_['out'][1], -a_['out'][0]])
-                lf[j_] = nl_ if nl_ @ lf[j_] >= 0 else -nl_; ok[j_] = True; snap[j_] = a_['hE']
+                lf[j_] = nl_ if nl_ @ lf[j_] >= 0 else -nl_; ok[j_] = True; snap[j_] = a_
         k = 0
         while k < len(q):
             if not ok[k]: k += 1; continue
             e = k
             while e + 1 < len(q) and ok[e + 1]: e += 1
-            if e > k:
+            stub = (e - k < 3) and not any(k <= j_ <= e for j_ in snap) and \
+                   any(rb.get('pkg') is not None for rb in ROUNDABOUTS) and pkg_sdf(q[k:e + 1, 0], q[k:e + 1, 1]).min() < 3.0
+            if e > k and not stub:          # (stub: a few metres of road left between a roundabout and something else)
                 seg = slice(k, e + 1); n = e - k + 1
                 l_ = q[seg] + lf[seg] * wdt; r_ = q[seg] - lf[seg] * wdt
                 qs = q[seg]; dds, iis = road_dist(qs[:, 0], qs[:, 1])
@@ -2477,12 +2543,25 @@ def build_side_roads():
                 y = edge * (1 - tb) + y * tb
                 if t.get('bridge') not in (None, 'no') or t.get('tunnel') not in (None, 'no'):
                     y = np.linspace(y[0], y[-1], n)          # deck straight between its ends, not down in the valley
-                for j_, hE_ in snap.items():
+                for j_, a_ in snap.items():
                     if k <= j_ <= e:
-                        bl = np.clip(1 - np.abs(sl_[seg] - sl_[j_]) / 15.0, 0, 1); bl = bl * bl * (3 - 2 * bl)
-                        y = y * (1 - bl) + hE_ * bl
+                        ds = np.abs(sl_[seg] - sl_[j_]); rp = a_.get('ramp')
+                        if rp is not None and len(rp['s']) > 1:      # on the ramp, then 10 m blend back to the own profile
+                            yr = np.interp(ds, rp['s'], rp['y']); L_ = rp['s'][-1]
+                            bl = np.clip(1 - (ds - L_) / 10.0, 0, 1); bl = bl * bl * (3 - 2 * bl)
+                        else:
+                            yr = np.full(len(ds), a_['hE'])
+                            bl = np.clip(1 - ds / 15.0, 0, 1); bl = bl * bl * (3 - 2 * bl)
+                        y = y * (1 - bl) + yr * bl
+                if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # roads meeting a side-arm ramp take its height
+                    rd_, ry_, rhw_ = ramp_dist(qs[:, 0], qs[:, 1])
+                    bl = np.clip(1 - np.maximum(rd_ - rhw_ - 1.0, 0) / 12.0, 0, 1); bl = bl * bl * (3 - 2 * bl)
+                    y = y * (1 - bl) + ry_ * bl
                 rm, rh = roundabout_h(qs[:, 0], qs[:, 1]); y = np.where(rm, rh - 0.01, y)
                 P = np.r_[np.c_[l_[:, 0], y, l_[:, 1]], np.c_[r_[:, 0], y, r_[:, 1]]]
+                if any(rb.get('pkg') is not None for rb in ROUNDABOUTS):     # edges lying on a ramp: its height there (no overlap steps)
+                    rd_, ry_, rhw_ = ramp_dist(P[:, 0], P[:, 2]); on_ = rd_ < rhw_ + 0.6
+                    P[on_, 1] = ry_[on_]
                 UV = np.r_[np.c_[np.zeros(n), sl_[seg] / 12], np.c_[np.ones(n), sl_[seg] / 12]]
                 I = []
                 for j in range(n - 1): I += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
@@ -2492,9 +2571,9 @@ def build_side_roads():
                 if is_unpaved(t) and not rb_way: mname = 'road_dirt'          # dirt: no painted lines, DIRT physics
                 mb = MBS[mname]
                 mb.add(P, np.tile([0, 1, 0], (2 * n, 1)), UV, I)
-                for e_, sd_ in ((l_, 1), (r_, -1)):          # skirt down to the ground on both edges (no see-through gap)
-                    top = np.c_[e_[:, 0], y, e_[:, 1]]
-                    bot = np.c_[e_[:, 0] + lf[seg, 0] * sd_ * 0.35, y - 0.7, e_[:, 1] + lf[seg, 1] * sd_ * 0.35]
+                for e_, sd_, ye_ in ((l_, 1, P[:n, 1]), (r_, -1, P[n:, 1])):   # skirt down to the ground on both edges (no see-through gap)
+                    top = np.c_[e_[:, 0], ye_, e_[:, 1]]
+                    bot = np.c_[e_[:, 0] + lf[seg, 0] * sd_ * 0.35, ye_ - 0.7, e_[:, 1] + lf[seg, 1] * sd_ * 0.35]
                     Ps = np.r_[top, bot]; Is = []
                     for j in range(n - 1): Is += [j, j + 1, n + j + 1, j, n + j + 1, n + j]
                     out = np.c_[lf[seg, 0] * sd_, np.full(n, 0.4), lf[seg, 1] * sd_]
