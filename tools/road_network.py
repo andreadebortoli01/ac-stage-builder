@@ -295,7 +295,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             state[id(p)] = 2; order.append(p); stack.pop()
     st = order
     at_node = defaultdict(list)          # placed roads by node
-    placed = []; strips = []; mouths = []; stat = dict(cut=0, over=0); geo = []; line = []
+    placed = []; strips = []; mouths = []; stat = dict(cut=0, over=0, deep=0.0); geo = []; line = []
     for p in st:                         # --- geometry on a 2 m grid
         q0 = np.array([xz[n] for n in p['nodes']], float); closed = p['closed'] and len(q0) > 3
         s, q, L = _resample(q0, GRID); node_s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q0, axis=0), axis=1))]
@@ -423,13 +423,17 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
         # --- what is built: near the course, not where another road already is, not through the course on another level
         ok = near(q, wid); e, h, ci = course(q); band = (e < 1.2) & ~np.array([any(abs(a_ - sn) < REACH for sn in on_course) for a_ in rs]); dz = y - h
         lvl = band & (air | course.bridge(ci)); hit = lvl & (np.abs(dz) < 4.4); stat['over'] += int((lvl & ~hit).any()); stat['cut'] += int(hit.any()); ok &= ~hit
+        deep = air & np.array([tag(w).get('tunnel') not in (None, 'no', 'building_passage') for w in wid]) & (ground(q) - y > 4.5)     # inside the mountain: nothing to see
+        ok &= ~deep; stat['deep'] += float(np.diff(rs)[deep[:-1]].sum()); cutting = np.zeros(n, bool)
+        for g_ in np.split(np.arange(n), np.where(np.diff(air.astype(int)) != 0)[0] + 1):        # the way in to a real tunnel is a cutting: the ground is shaped around it
+            if deep[g_].any(): cutting[g_] = True
         Y5 = yv.reshape(5, n); yl, yr = Y5[0], Y5[4]; ins = inside.reshape(5, n)
         flat = yl + (yr - yl) * (of[0] - of) / np.maximum(wl + wr, 0.1); bent = ((np.abs(Y5 - flat) > 0.004) | (ins < 0.5)).any(0); Y5 = np.where(bent, Y5, flat)
         r = dict(q=q, tg=tg, lf=lf, wl=wl, wr=wr, y=(yl * wr + yr * wl) / (wl + wr), yl=yl, yr=yr, s=rs, air=air, nodes=p['nodes'], gi=gi)
         placed.append((r, Surface(r)))
         for nd in set(p['nodes']): at_node[nd].append(len(placed) - 1)
         quad = ok[:-1] & ok[1:] & ~((ins[:, :-1] < -OVER).all(0) & (ins[:, 1:] < -OVER).all(0))       # (the part under another road is cut off by the builder)
-        km = [(kind(tag(w)), bool(a_)) for w, a_ in zip(wid[:-1], air[:-1])]
+        km = [(kind(tag(w)), bool(a_)) for w, a_ in zip(wid[:-1], (air & ~cutting)[:-1])]
         j = 0
         while j < n - 1:
             if not quad[j]: j += 1; continue
@@ -437,10 +441,11 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             while e_ + 1 < n - 1 and quad[e_ + 1] and km[e_ + 1] == km[j]: e_ += 1
             sl = slice(j, e_ + 2)
             strips.append(dict(q=q[sl].copy(), lf=lf[sl].copy(), tg=tg[sl].copy(), sl=rs[sl].copy(), wl=wl[sl].copy(), wr=wr[sl].copy(), hw=hw[sl].copy(),
-                               wdt=float(np.median(hw[sl])), yl=yl[sl].copy(), yr=yr[sl].copy(), y5=Y5[:, sl].copy(), bent=bent[sl].copy(), e5=ins[:, sl].copy(), mname=km[j][0], bridge=km[j][1]))
+                               wdt=float(np.median(hw[sl])), yl=yl[sl].copy(), yr=yr[sl].copy(), y5=Y5[:, sl].copy(), bent=bent[sl].copy(), e5=ins[:, sl].copy(), mname=km[j][0], bridge=km[j][1],
+                               portal=(j > 0 and bool(deep[j - 1]), e_ + 2 < n and bool(deep[e_ + 2]))))       # the tunnel begins right before / after this strip
             j = e_ + 1
-    log('side roads: %d OSM ways joined into %d roads, %d strips, %.1f km; %d pass over / under the course, %d cut there (not enough height)' % (
-        len(ways), len(placed), len(strips), sum(s_['sl'][-1] - s_['sl'][0] for s_ in strips) / 1000, stat['over'], stat['cut']))
+    log('side roads: %d OSM ways joined into %d roads, %d strips, %.1f km; %d pass over / under the course, %d cut there (not enough height), %.0f m in tunnels' % (
+        len(ways), len(placed), len(strips), sum(s_['sl'][-1] - s_['sl'][0] for s_ in strips) / 1000, stat['over'], stat['cut'], stat['deep']))
     return strips, mouths
 
 

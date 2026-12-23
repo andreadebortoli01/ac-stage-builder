@@ -9,6 +9,7 @@ from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
 sys.path.insert(0, os.path.dirname(__file__))
 import kn5, dds, pacenotes, struct, io
 import textures, road_profile, road_network, street
+from rays import Rays
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP
 _cfgp = next((a for a in sys.argv[1:] if a.endswith('.json')), os.environ.get('STAGE', os.path.join(ROOT, 'stages', 'mostaccin.json')))
@@ -409,7 +410,7 @@ def course_y(X, Z, i, o):
 
 
 def road_dist(X, Z):
-    dd, k = KD.query(np.c_[X, Z]); return dd, DIDX[k]
+    q = np.c_[X, Z]; dd, k = KD.query(q, workers=4 if len(q) > 4000 else 1); return dd, DIDX[k]
 
 
 def corridor_h(X, Z, hd):
@@ -614,7 +615,7 @@ PHOTO = CFG.get('photo_textures', True)      # CC0 photo detail from ambientCG (
 
 
 @cached
-def tex_tileable(c0, c1, beta=1.0, seed=0, size=1024, extra=None, photo=None):
+def tex_tileable(c0, c1, beta=1.0, seed=0, size=1024, extra=None, photo=None, tint=None):
     """procedural colour field; photo=(slot, (reps_u, reps_v), strength) multiplies in the detail of a photo texture"""
     n = fft_noise(size, min(beta, 0.85), seed) * 0.55 + fft_noise(size, 0.4, seed + 1) * 0.45
     img = colorize(n, c0, c1)
@@ -622,6 +623,7 @@ def tex_tileable(c0, c1, beta=1.0, seed=0, size=1024, extra=None, photo=None):
     if photo and PHOTO:
         dt = textures.detail(photo[0], (size, size), photo[1], photo[2])
         if dt is not None: img = img * dt
+    if tint: img = img * np.array(tint)
     return dds.encode(np.clip(img, 0, 255).astype(np.uint8))
 
 
@@ -788,7 +790,7 @@ def tex_roof():
     row = (y // 32)
     wave = 0.75 + 0.25 * np.abs(np.sin((x + (row % 2) * 16) / 32 * math.pi))
     shade = 0.8 + 0.2 * ((y % 32) / 32)
-    base = np.array([150, 75, 50]) * (wave * shade)[..., None]
+    base = np.array([146, 87, 65]) * (wave * shade)[..., None]
     n = fft_noise(size, 1.3, 21)[..., None]
     img = base * (1 + 0.12 * n)
     return dds.encode(np.clip(img, 0, 255).astype(np.uint8))
@@ -1199,6 +1201,33 @@ def sat_lum(X, Z):
     return im[py, px]
 
 
+GRASS_TONES = ('grass_dk', 'grass_3', 'grass', 'grass_1', 'grass_0')
+
+
+def sat_smooth(X, Z):
+    """brightness of the satellite photo without its pixels (meadows, dry and damp ground)"""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+    sat_lum(np.zeros(1), np.zeros(1)); im, meta = _SAT; la, lo = xz_to_latlon(X, Z); nz = 2 ** meta['z']; px = ((np.asarray(lo) + 180) / 360 * nz - meta['x0']) * 256 - 0.5
+    py = ((1 - np.log(np.tan(np.radians(la)) + 1 / np.cos(np.radians(la))) / math.pi) / 2 * nz - meta['y0']) * 256 - 0.5; x0, x1, y0, y1 = max(int(px.min()) - 12, 0), int(px.max()) + 13, max(int(py.min()) - 12, 0), int(py.max()) + 13
+    return map_coordinates(gaussian_filter(im[y0:y1, x0:x1], 1.8), [py - y0, px - x0], order=1, mode='nearest')
+
+
+def field_at(ras, sigma, geo, X, Z):
+    """a raster (x0, z0, cell) blurred and read between its cells"""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+    x0, z0, res = geo; return map_coordinates(gaussian_filter(ras, sigma), [(np.asarray(Z) - z0) / res - 0.5, (np.asarray(X) - x0) / res - 0.5], order=1, mode='nearest')
+
+
+def cut_field(A, tri, d, ok, margin=0.2):
+    """cut the triangles `ok` where the field d (one value per vertex) changes sign. A: vertex data, interpolated along the edges.
+    Returns (A, triangles, row of the parent triangle, is the triangle on the positive side)"""
+    up = d > 0; m = up[tri]; n = m.sum(1); mix = ok & (n > 0) & (n < 3); T = tri[mix]; M = m[mix]; one = n[mix] == 1; k = np.where(one, np.argmax(M, 1), np.argmin(M, 1)); r = np.arange(len(T))
+    a, b, c = T[r, k], T[r, (k + 1) % 3], T[r, (k + 2) % 3]; E = np.sort(np.r_[np.c_[a, b], np.c_[a, c]], 1); U, inv = np.unique(E, axis=0, return_inverse=True); inv = np.asarray(inv).reshape(-1)
+    t = np.clip(d[U[:, 0]] / np.where(np.abs(d[U[:, 0]] - d[U[:, 1]]) < 1e-12, 1e-12, d[U[:, 0]] - d[U[:, 1]]), margin, 1 - margin)[:, None]; new = A[U[:, 0]] * (1 - t) + A[U[:, 1]] * t; ab, ac = len(A) + inv[:len(T)], len(A) + inv[len(T):]
+    keep = np.where(~mix)[0]; p = np.where(mix)[0]; ua = up[a]
+    return np.r_[A, new], np.r_[tri[keep], np.c_[a, ab, ac], np.c_[ab, b, c], np.c_[ab, c, ac]], np.r_[keep, p, p, p], np.r_[n[keep] >= 2, ua, ~ua, ~ua]
+
+
 def landuse_raster(x0, z0, x1, z1, res=2.0):
     Wp = int((x1 - x0) / res) + 1; Hp = int((z1 - z0) / res) + 1
     classes = {'forest': 1, 'vineyard': 2, 'field': 3, 'residential': 4, 'orchard': 5}
@@ -1461,22 +1490,9 @@ def build_terrain(VE):
     TERRAIN_INTERP = LinearNDInterpolator(P, Hh)
     LU = landuse_raster(P[:, 0].min(), P[:, 1].min(), P[:, 0].max(), P[:, 1].max())
     c = P[tri].mean(1)
-    lu = lu_at(LU, c[:, 0], c[:, 1])
-    matmap = {0: 'grass', 1: 'forest_floor', 2: 'field', 3: 'grass', 4: 'lawn', 5: 'grass'}
-    I = tri.reshape(-1)
-    I = orient_up(P3, I)
+    I = orient_up(P3, tri.reshape(-1))
     N = vnormals(P3, I)
-    UVall = np.c_[P3[:, 0] / 14.0, P3[:, 2] / 14.0]
     tri = I.reshape(-1, 3)
-    for code, mname in sorted(set((k, v) for k, v in matmap.items())):
-        pass
-    mats_by_tri = np.array([matmap[int(v)] for v in lu], dtype=object)
-    # light / dark variants following the real field pattern (Sentinel-2 luminance)
-    lum = sat_lum(c[:, 0], c[:, 1])
-    open_ = np.isin(mats_by_tri, ['grass', 'field', 'lawn'])
-    med = np.median(lum[open_]) if open_.any() else 0
-    dark = open_ & (lum < med)
-    mats_by_tri[dark] = np.array([m + '_dk' for m in mats_by_tri[dark]], dtype=object)
     # rock on steep slopes and on cuttings above the road
     tp = P3[tri]; fn = np.cross(tp[:, 1] - tp[:, 0], tp[:, 2] - tp[:, 0]); fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-12
     ny = np.abs(fn[:, 1])
@@ -1494,25 +1510,35 @@ def build_terrain(VE):
         near_ = np.isfinite(dsr_) & (dsr_ < Ws_[np.minimum(isr_, len(Ws_) - 1)] + 10.0)
         low_ = (tp[:, :, 1].max(1) - tp[:, :, 1].min(1)) < 2.5
         rock &= ~(near_ & low_)
-    near_rock = (spread(rock) > 0.18) & ~rock               # rock and grass mixed all around: no sharp border
-    mats_by_tri[near_rock] = 'rock_mix'; mats_by_tri[rock] = np.where(spread(rock)[rock] > 0.85, np.where(ny[rock] > 0.62, 'rock#', 'rock'), 'rock_mix')
     # mountain sides away from the roads: the real satellite photo instead of tiled grass (ragged limit, no visible line)
     dn_ = near_dist(c[:, 0], c[:, 1]); far_ = dn_ > PHOTO_FROM + 120 * np.sin(c[:, 0] / 61.0) * np.cos(c[:, 1] / 47.0)
     ftile = far_tile(c[:, 0], c[:, 1])
-    mats_by_tri[far_] = np.array(['far%d' % k for k in ftile[far_]], dtype=object)
     global ROCK_TRIS
     ROCK_TRIS = (tp[rock].mean(1), ccd[rock], fn[rock])
+    parts = [('far%d' % k, P3, N, tri[far_ & (ftile == k)]) for k in np.unique(ftile[far_])]
+    # what grows where is a set of smooth fields on the ground, and the triangles are cut along their contour lines: woods, rock and
+    # lighter / darker grass meet along soft curves, never along the saw teeth of the triangles
+    w_ = np.zeros(len(P3)); t_ = np.zeros(len(P3))
+    for q in range(3): np.add.at(w_, tri[:, q], rock.astype(float)); np.add.at(t_, tri[:, q], 1.0)
+    fr_ = w_ / np.maximum(t_, 1); A = np.c_[P3, N, fr_, field_at((LU[0] == 1).astype(np.float32), 2.6, LU[1], P[:, 0], P[:, 1]), sat_smooth(P[:, 0], P[:, 1])]
+    tr = tri[~far_]; open_ = (A[tr, 7].mean(1) < 0.4) & (A[tr, 6].mean(1) < 0.3); q_ = np.percentile(A[tr[open_], 8] if open_.any() else A[:, 8], (14, 36, 64, 86)); lab = np.zeros((len(tr), 8), bool)
+    for k, (col, lev) in enumerate(((6, 0.25), (6, 0.62), (7, 0.38), (7, 0.62), *((8, v) for v in q_))):
+        ok = np.ones(len(tr), bool) if k < 2 else ~lab[:, 1] if k < 4 else ~lab[:, 1] & ~lab[:, 3]
+        A, tr, par, up = cut_field(A, tr, A[:, col] - lev, ok); lab = lab[par]; lab[:, k] = up
+    P4, N4 = A[:, :3], A[:, 3:6] / np.maximum(np.linalg.norm(A[:, 3:6], axis=1, keepdims=True), 1e-9); f4 = np.cross(P4[tr[:, 1]] - P4[tr[:, 0]], P4[tr[:, 2]] - P4[tr[:, 0]]); ny4 = np.abs(f4[:, 1]) / (np.linalg.norm(f4, axis=1) + 1e-12)
+    tone = np.array(GRASS_TONES)[lab[:, 4:].sum(1)]           # from the darkest to the lightest
+    mt = np.where(lab[:, 1], np.where(ny4 > 0.62, 'rock#', 'rock'), np.where(lab[:, 0], 'rock_mix', np.where(lab[:, 3], 'forest_floor', np.where(lab[:, 2], 'forest_mix', tone))))
+    parts += [(m_, P4, N4, tr[mt == m_]) for m_ in np.unique(mt)]
     cnt = 0
-    for mname in sorted(set(mats_by_tri)):
-        sel = tri[mats_by_tri == mname]
-        for used, inv in chunk_by_xy(P3, sel.reshape(-1), 300.0):
-            uv = UVall[used]
-            if mname.startswith('far'): uv = far_uv(P3[used][:, 0], P3[used][:, 2], int(mname[3:]))
-            if mname == 'rock#': uv = P3[used][:, [0, 2]] / 6.0       # leaning faces from above
-            if mname == 'rock':   # vertical faces: map u along the ground, v with height
-                pp = P3[used]; uv = np.c_[(pp[:, 0] + pp[:, 2]) * 0.7 / 6.0, -pp[:, 1] / 6.0]
-            add_node('1GRASS_T_%s_%03d' % (mname.rstrip('#').upper(), cnt), P3[used], N[used], uv, inv, mname.rstrip('#'))
+    for mname, Pm, Nm, sel in parts:
+        for used, inv in chunk_by_xy(Pm, sel.reshape(-1), 300.0):
+            pp = Pm[used]; uv = pp[:, [0, 2]] / 14.0
+            if mname.startswith('far'): uv = far_uv(pp[:, 0], pp[:, 2], int(mname[3:]))
+            if mname == 'rock#': uv = pp[:, [0, 2]] / 6.0       # leaning faces from above
+            if mname == 'rock': uv = np.c_[(pp[:, 0] + pp[:, 2]) * 0.7 / 6.0, -pp[:, 1] / 6.0]      # vertical faces: u along the ground, v with height
+            add_node('1GRASS_T_%s_%03d' % (mname.rstrip('#').upper(), cnt), pp, Nm[used], uv, inv, mname.rstrip('#'))
             cnt += 1
+    print('ground: %d triangles, %d after the contour lines' % (len(tri), sum(len(q) for *_, q in parts)))
     print('terrain points', len(P), 'tris', len(tri))
     build_under_layer(P)
     return LU, P, Hh
@@ -2439,8 +2465,10 @@ def build_boundary():
 
 
 def ai_points():
-    idx = np.arange(5, NS - 5)
-    Pp = np.c_[CX[idx], H[idx] + 0.05, CZ[idx]]
+    """points of the AI line: a little off the vertices of the road mesh (5 cm to the side, 0.3 of a step ahead), because a ray that
+    falls exactly on the seam between two triangles may hit neither"""
+    i = np.arange(5, NS - 5); C = np.c_[CX, H, CZ]; d = C[i + 1] - C[i]; s = np.c_[-d[:, 2], d[:, 0]] / np.maximum(np.hypot(d[:, 0], d[:, 2]), 1e-6)[:, None]
+    Pp = C[i] + 0.3 * d; Pp[:, [0, 2]] += 0.05 * s; Pp[:, 1] += 0.05
     for rb in ROUNDABOUTS:
         d_ = np.hypot(Pp[:, 0] - rb['c'][0], Pp[:, 2] - rb['c'][1]); m_ = d_ < rb['r'] + 3.5
         if m_.any():
@@ -2453,61 +2481,39 @@ def ai_points():
 
 def fit_ai_to_road(max_iter=4):
     """AC casts a vertical ray at each AI point and +-0.6 m to the sides: the first physics surface hit must be ROAD.
-    Lower ground that pokes through and add invisible road patches where there is no asphalt, until all rays pass."""
+    Lower ground that pokes through and add invisible road patches where there is no asphalt, until all rays pass
+    (each ray is tried together with four others 1 cm around it, so that hairline gaps are found too)."""
     import re as _re
-    Pp = ai_points()
-    tg = np.gradient(Pp[:, [0, 2]], axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9
-    nr = np.c_[tg[:, 1], -tg[:, 0]]
-    rays = np.concatenate([Pp[:, [0, 2]] + nr * o for o in (0.0, 0.6, -0.6)]); ry = np.tile(Pp[:, 1], 3)
-    kd = cKDTree(rays)
+    Pp = ai_points(); tg = np.gradient(Pp[:, [0, 2]], axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True) + 1e-9; nr = np.c_[tg[:, 1], -tg[:, 0]]
+    rays = np.concatenate([Pp[:, [0, 2]] + nr * o for o in (0.0, 0.6, -0.6)]); ry = np.tile(Pp[:, 1], 3); kd = cKDTree(rays); n = len(rays)
+    sh = np.array([[0, 0], [.01, 0], [-.01, 0], [0, .01], [0, -.01]]); X = (rays[None] + sh[:, None]).reshape(-1, 2); YR = np.tile(ry, 5)
+    phys = lambda node: node.mesh is not None and _re.match(r'^(\d+)([A-Z]+)', node.name)
+
+    def top(R, kind, X, Z, Y):
+        """highest surface not more than 2 m over the line: height and kind"""
+        y = np.full(len(X), -1e9); k = np.full(len(X), '', dtype=object); r, t, h = R.hits(X, Z); m = h <= Y[r] + 2; r, t, h = r[m], t[m], h[m]; o = np.lexsort((h, r)); y[r[o]] = h[o]; k[r[o]] = kind[t[o]]
+        return y, k
     patches = MB(); npatch = 0
     for it in range(max_iter):
-        tris, kinds, owner = [], [], []
-        for ni, node in enumerate(NODES_OUT):
-            m = _re.match(r'^(\d+)([A-Z]+)', node.name)
-            if node.mesh is None or not m: continue
-            t = node.mesh.pos[node.mesh.idx.reshape(-1, 3)]
-            near = kd.query(t.mean(1)[:, [0, 2]], distance_upper_bound=60)[0] < 60
-            if not near.any(): continue
-            tris.append(t[near]); kinds += [m.group(2)] * int(near.sum()); owner += [ni] * int(near.sum())
-        T_ = np.concatenate(tris); kinds = np.array(kinds)
-        lo = T_[:, :, [0, 2]].min(1); hi = T_[:, :, [0, 2]].max(1)
-        cand = cKDTree(rays).query_ball_point((lo + hi) / 2, r=np.linalg.norm(hi - lo, axis=1) / 2 + 0.01)
-        best_y = np.full(len(rays), -1e9); best_k = np.array([''] * len(rays), dtype=object)
-        for ti, cl in enumerate(cand):
-            if not cl: continue
-            a, b, c = T_[ti]
-            for ri in cl:
-                x, z = rays[ri]
-                v0 = c - a; v1 = b - a; v2x, v2z = x - a[0], z - a[2]
-                d00 = v0[0] * v0[0] + v0[2] * v0[2]; d01 = v0[0] * v1[0] + v0[2] * v1[2]; d11 = v1[0] * v1[0] + v1[2] * v1[2]
-                d20 = v2x * v0[0] + v2z * v0[2]; d21 = v2x * v1[0] + v2z * v1[2]; den = d00 * d11 - d01 * d01
-                if abs(den) < 1e-12: continue
-                u = (d11 * d20 - d01 * d21) / den; v = (d00 * d21 - d01 * d20) / den
-                if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6: continue
-                y = a[1] + u * v0[1] + v * v1[1]
-                if y <= ry[ri] + 2.0 and y > best_y[ri]: best_y[ri] = y; best_k[ri] = kinds[ti]
-        bad = np.where(best_k != 'ROAD')[0]
-        print('AI ray check pass %d: %d bad rays' % (it + 1, len(bad)))
+        tris, kinds = [], []
+        for node in NODES_OUT:
+            if not phys(node): continue
+            t = np.asarray(node.mesh.pos, np.float32).astype(float)[node.mesh.idx.reshape(-1, 3)]; c = t.mean(1)[:, [0, 2]]
+            near = kd.query(c, distance_upper_bound=5 + float(np.linalg.norm(t[:, :, [0, 2]] - c[:, None], axis=2).max(initial=0)))[0] < 1e9
+            if near.any(): tris.append(t[near]); kinds += [phys(node).group(2)] * int(near.sum())
+        R = Rays(np.concatenate(tris), None); kinds = np.array(kinds, dtype=object); _, k = top(R, kinds, X[:, 0], X[:, 1], YR)
+        wrong = (k != 'ROAD').reshape(5, n); bad = np.where(wrong.any(0))[0]
+        print('AI ray check pass %d: %d bad rays, %d beside a hairline gap' % (it + 1, wrong[0].sum(), len(bad) - wrong[0].sum()))
         if not len(bad): break
-        for ri in bad:
-            x, z = rays[ri]; yref = ry[ri] - 0.05
-            # 1) push down any non-road physics vertex around the ray
-            for node in NODES_OUT:
-                m = _re.match(r'^(\d+)([A-Z]+)', node.name)
-                if node.mesh is None or not m or m.group(2) == 'ROAD': continue
-                pos = node.mesh.pos; dd = np.hypot(pos[:, 0] - x, pos[:, 2] - z)
-                sel = (dd < 3.0) & (pos[:, 1] > yref - 0.3)
-                if sel.any(): pos[sel, 1] = yref - 0.3
-            # 2) invisible asphalt patch under the ray
-            ang = np.linspace(0, 2 * np.pi, 9)[:-1]
-            Pd = np.r_[[[x, yref, z]], np.c_[x + np.cos(ang) * 1.2, np.full(8, yref - 0.02), z + np.sin(ang) * 1.2]]
-            Id = []
-            for j in range(8): Id += [0, 1 + j, 1 + (j + 1) % 8]
-            patches.add(Pd, np.tile([0, 1, 0], (9, 1)), np.zeros((9, 2)), orient_up(Pd, np.array(Id))); npatch += 1
-        if patches.nv:
-            NODES_OUT[:] = [n for n in NODES_OUT if n.name != '1ROAD_AIFIX']
-            NODES_OUT.append(kn5.Node('1ROAD_AIFIX', mesh=patches.mesh('road_side', cast_shadows=False, renderable=False)))
+        # 1) push down any non-road physics vertex around the ray
+        for node in NODES_OUT:
+            if not phys(node) or phys(node).group(2) == 'ROAD': continue
+            pos = node.mesh.pos; d, q = cKDTree(rays[bad]).query(pos[:, [0, 2]], distance_upper_bound=3.0); m = np.where(np.isfinite(d))[0]; lim = ry[bad][q[m]] - 0.35; m, lim = m[pos[m, 1] > lim], lim[pos[m, 1] > lim]; pos[m, 1] = lim
+        # 2) invisible asphalt triangle just under the road and leaning like it, with the ray in its middle
+        a_ = np.array([0.3, 0.3 + 2 * np.pi / 3, 0.3 + 4 * np.pi / 3]); cor = rays[bad][:, None] + np.c_[np.cos(a_), np.sin(a_)]; yr = np.repeat(ry[bad], 3); isr = np.where(kinds == 'ROAD')[0]
+        y, _ = top(Rays(R.T[isr], None), kinds[isr], cor[..., 0].ravel(), cor[..., 1].ravel(), yr - 1.0); y = np.where(np.abs(y - yr) < 0.6, y, yr - 0.05).reshape(-1, 3) - 0.01
+        for c, h in zip(cor, y): Pd = np.c_[c[:, 0], h, c[:, 1]]; patches.add(Pd, np.tile([0, 1, 0], (3, 1)), np.zeros((3, 2)), orient_up(Pd, np.array([0, 1, 2]))); npatch += 1
+        NODES_OUT[:] = [x for x in NODES_OUT if x.name != '1ROAD_AIFIX']; NODES_OUT.append(kn5.Node('1ROAD_AIFIX', mesh=patches.mesh('road_side', cast_shadows=False, renderable=False)))
     print('AI fit: %d invisible road patches' % npatch)
 
 
@@ -2634,8 +2640,58 @@ def min_rect(poly):
 BUILDING_QA = []        # outline and base heights of every building (checked against the final terrain by check_terrain.py)
 
 
+def offset_poly(poly, d):
+    """polygon (counter-clockwise in x, z as used by build_buildings) with every side moved out by d[k]"""
+    n = len(poly); a = poly; b = np.roll(poly, -1, 0); t = b - a; L = np.linalg.norm(t, axis=1, keepdims=True); t = t / np.maximum(L, 1e-9); o = np.c_[t[:, 1], -t[:, 0]]; out = []
+    for k in range(n):
+        j = k - 1; c = t[j][0] * t[k][1] - t[j][1] * t[k][0]; p0, p1 = a[j] + o[j] * d[j], a[k] + o[k] * d[k]
+        q = p0 + t[j] * (((p1 - p0)[0] * t[k][1] - (p1 - p0)[1] * t[k][0]) / c) if abs(c) > 0.08 else a[k] + o[k] * max(d[j], d[k])
+        v = q - a[k]; m = np.linalg.norm(v); lim = 1.6 * max(d[j], d[k], 0.02); out.append(a[k] + v * min(1, lim / max(m, 1e-9)))
+    return np.array(out)
+
+
+def poly_roof(ext, hmax, pitch):
+    """hipped roof over any outline: one slope from every side, as high as the distance from the eaves; the points of the grid next
+    to a ridge or a valley are moved onto it, so that it comes out straight.
+    Returns (corners of the triangles x, z; height over the eaves; texture coordinates)"""
+    from matplotlib.path import Path as MP
+    n = len(ext); nx = np.roll(ext, -1, 0); t = nx - ext; L = np.linalg.norm(t, axis=1); t = t / np.maximum(L, 1e-9)[:, None]; o = np.c_[-t[:, 1], t[:, 0]]          # o: into the house
+    st = max(0.95, math.sqrt(np.ptp(ext[:, 0]) * np.ptp(ext[:, 1])) / 13); B = np.concatenate([ext[k] + (nx[k] - ext[k]) * np.linspace(0, 1, max(1, int(math.ceil(L[k] / st))) + 1)[:-1, None] for k in range(n)])
+    gx, gz = np.meshgrid(np.arange(ext[:, 0].min() + st / 2, ext[:, 0].max(), st), np.arange(ext[:, 1].min() + st / 2, ext[:, 1].max(), st))
+
+    def dist(P):
+        d = P[:, None] - ext[None]; u = np.clip((d * t).sum(-1), 0, L); return np.linalg.norm(d - u[..., None] * t, axis=2)
+    path = MP(ext); G_ = np.c_[gx.ravel(), gz.ravel()]; G_ = G_[path.contains_points(G_)]
+    if len(G_):
+        for _ in range(2):
+            D = dist(G_); k = np.argsort(D, 1)[:, :2]; r = np.arange(len(G_)); v = o[k[:, 0]] - o[k[:, 1]]; q2 = (v * v).sum(1); df = D[r, k[:, 1]] - D[r, k[:, 0]]; m = (q2 > 0.05) & (df < 0.62 * st * np.sqrt(q2))
+            G2 = G_.copy(); G2[m] += v[m] * (df[m] / q2[m])[:, None]; ok = path.contains_points(G2); G_[ok] = G2[ok]
+        keep = np.ones(len(G_), bool); pr = cKDTree(G_).query_pairs(0.45 * st, output_type='ndarray')
+        for a, b in pr:
+            if keep[a] and keep[b]: keep[b] = False
+        G_ = G_[keep]; G_ = G_[dist(G_).min(1) > st * 0.40]
+    P = np.r_[B, G_]
+    try: T_ = Delaunay(P).simplices
+    except Exception: return None
+    ar = np.abs((P[T_[:, 1], 0] - P[T_[:, 0], 0]) * (P[T_[:, 2], 1] - P[T_[:, 0], 1]) - (P[T_[:, 1], 1] - P[T_[:, 0], 1]) * (P[T_[:, 2], 0] - P[T_[:, 0], 0])); T_ = T_[path.contains_points(P[T_].mean(1)) & (ar > 1e-3)]
+    if not len(T_): return None
+    h = np.minimum(dist(P).min(1) * pitch, hmax); h[:len(B)] = 0; k = np.argmin(dist(P[T_].mean(1)), 1); V = P[T_]; d = V - ext[k][:, None]
+    return V.reshape(-1, 2), h[T_].reshape(-1), np.stack([(d * t[k][:, None]).sum(-1) / 3, -(d * o[k][:, None]).sum(-1) / 3], -1).reshape(-1, 2)
+
+
 def build_buildings():
-    groups = {}
+    from matplotlib.path import Path as MP
+    groups = {}; OUTL = []                     # every building outline, to know which walls lean against another house
+    for wid, w in WAYS.items():
+        if 'building' not in w['tags']: continue
+        q_ = [node_xz(n) for n in w['nodes'] if n in NODES]
+        if len(q_) > 3: q_ = np.array(q_); OUTL.append((wid, MP(q_), q_.mean(0), np.linalg.norm(q_ - q_.mean(0), axis=1).max()))
+    OKD = cKDTree(np.array([o_[2] for o_ in OUTL])) if OUTL else None; ORM = max([o_[3] for o_ in OUTL], default=0)
+
+    def leaning(wid, a, b, out, reach=1.1):
+        """is there another building right outside this side?"""
+        P = np.concatenate([a + (b - a) * np.array([[0.15], [0.5], [0.85]]) + out * r_ for r_ in (0.25, reach)]); m = (a + b) / 2
+        return any(OUTL[i][0] != wid and np.hypot(*(OUTL[i][2] - m)) < OUTL[i][3] + np.linalg.norm(b - a) / 2 + reach and OUTL[i][1].contains_points(P).any() for i in OKD.query_ball_point(m, min(ORM, 80) + np.linalg.norm(b - a) / 2 + reach))
     def G_(key): return groups.setdefault(key, [[], [], [], []])
     def put(key, P, N, UV, I):
         g = G_(key); g[0].append(np.asarray(P, float)); g[1].append(np.asarray(N, float)); g[2].append(np.asarray(UV, float)); g[3].append(np.asarray(I))
@@ -2697,7 +2753,7 @@ def build_buildings():
                 put((key, near), P, [nn] * 4, UV, I)
         c, e, nv, ha, hb, rarea = min_rect(poly)
         e3 = np.array([e[0], 0, e[1]]); n3 = np.array([nv[0], 0, nv[1]]); c3 = np.array([c[0], 0, c[1]])
-        rect_ok = area / max(rarea, 1e-6) > 0.78
+        rect_ok = area / max(rarea, 1e-6) > 0.93            # only a real rectangle gets the two-slope roof, the others one of their own shape
         if rect_ok:   # the rectangular roof (+ eaves) must stay off the road
             rc = np.array([c + e * sx * (ha + 0.6) + nv * sz * (hb + 0.6) for sx in (-1, 1) for sz in (-1, 1)])
             rcd, rci = road_dist(rc[:, 0], rc[:, 1])
@@ -2713,8 +2769,11 @@ def build_buildings():
             put(key, Pb, vnormals(Pb, Ib), np.c_[Pb[:, 0] * 0.3, Pb[:, 1] * 0.3], Ib)
         hip = rect_ok and not rustic and ha > hb * 1.05 and hr.random() < 0.5
         if rect_ok:
-            A_, B_ = ha + ov * 0.6, hb + ov
-            ridge = yt + pitch * hb; eave = yt - pitch * (B_ - hb)
+            # overhang side by side: none against the next house; the slab lies on the walls (12 cm), never level with their top
+            e2_, n2_ = np.asarray(e, float), np.asarray(nv, float); cr_ = {(sx, sz): c + e2_ * sx * ha + n2_ * sz * hb for sx in (1, -1) for sz in (1, -1)}
+            lean_ = {'A': any(leaning(wid, cr_[(sx, -1)], cr_[(sx, 1)], e2_ * sx) for sx in (1, -1)), 'B': any(leaning(wid, cr_[(-1, sz)], cr_[(1, sz)], n2_ * sz) for sz in (1, -1))}
+            A_, B_ = ha + (0.02 if lean_['A'] else ov * 0.6), hb + (0.04 if lean_['B'] else ov)
+            ridge = yt + pitch * hb + 0.12; eave = yt - pitch * (B_ - hb) + 0.12
             q = lambda u, v, y: c3 + e3 * u + n3 * v + np.array([0, y, 0])
             rl = max(A_ - B_, 0.3) if hip else A_
             for side in (1, -1):
@@ -2736,11 +2795,11 @@ def build_buildings():
                     put(('roof', False), P, [nn] * 3, [(0, 1), (2 * B_ / 3, 1), (B_ / 3, 0)], I)
             # soffit (eave underside, seen from the street below) + fascia band around the eaves
             ring_ = [q(-A_, -B_, eave), q(A_, -B_, eave), q(A_, B_, eave), q(-A_, B_, eave)]
-            Ps_ = np.array(ring_) - [0, 0.04, 0]
+            Ps_ = np.array([q(sx * (A_ - 0.03), sz * (B_ - 0.03), eave - 0.12) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
             put(('plinth', False), Ps_, [[0, -1, 0]] * 4, [(0, 0)] * 4, facing(Ps_, np.array([0, 1, 2, 0, 2, 3]), np.array([0, -1.0, 0])))
             for k2 in range(4):
                 a3, b3 = ring_[k2], ring_[(k2 + 1) % 4]
-                Pf = np.array([a3 + [0, 0.03, 0], b3 + [0, 0.03, 0], b3 - [0, 0.20, 0], a3 - [0, 0.20, 0]])
+                Pf = np.array([a3, b3, b3 - [0, 0.20, 0], a3 - [0, 0.20, 0]])
                 nf = (a3 + b3) / 2 - c3; nf[1] = 0; nf /= np.linalg.norm(nf) + 1e-9
                 put(('gutter', False), Pf, [nf] * 4, [(0, 0)] * 4, facing(Pf, np.array([0, 1, 2, 0, 2, 3]), nf))
             if not rustic and levels >= 2 and hr.random() < 0.55:
@@ -2784,7 +2843,7 @@ def build_buildings():
                 I2 = facing(Pu, np.array([0, 1, 2, 0, 2, 3]), -nn)
                 put(('plinth', False), Pu, [-nn] * 4, [(0, 0)] * 4, I2)
             for end in ((1, -1) if not hip else ()):    # gable triangles
-                P = [q(end * ha, -hb, yt - 0.02), q(end * ha, hb, yt - 0.02), q(end * ha, 0, ridge)]
+                P = [q(end * ha, -hb, yt - 0.02), q(end * ha, hb, yt - 0.02), q(end * ha, 0, ridge - 0.06)]
                 nn = e3 * end
                 I = facing(np.array(P), np.array([0, 1, 2]), nn)
                 put((fkey, near), P, [nn] * 3, [(0, 0.03), (1, 0.03), (0.5, 0.02)], I)
@@ -2797,22 +2856,21 @@ def build_buildings():
                     I = facing(np.array(P), np.array([0, 1, 2, 0, 2, 3]), d1)
                     put(('plinth', False), P, [d1] * 4, [(0, 0), (0.25, 0), (0.25, 0.5), (0, 0.5)], I)
         else:
-            ext = poly + (poly - cen) / (np.linalg.norm(poly - cen, axis=1, keepdims=True) + 1e-9) * ov
-            ridge = yt + min(2.0, 0.22 * math.sqrt(area))
-            Pr = np.r_[np.c_[ext[:, 0], np.full(n, yt - 0.15), ext[:, 1]], [[cen[0], ridge, cen[1]]]]
-            Ir = []
-            for k in range(n): Ir += [k, (k + 1) % n, n]
-            Ir = orient_up(Pr, np.array(Ir))
-            put(('roof', False), Pr, vnormals(Pr, Ir), np.c_[Pr[:, 0] / 3, Pr[:, 2] / 3], Ir)
+            sd_ = np.array([0.03 if leaning(wid, poly[k], poly[(k + 1) % n], np.array([poly[(k + 1) % n][1] - poly[k][1], -(poly[(k + 1) % n][0] - poly[k][0])]) / max(np.linalg.norm(poly[(k + 1) % n] - poly[k]), 1e-6)) else ov * 0.8 for k in range(n)])
+            ext = offset_poly(poly, sd_); rcd, rci = road_dist(ext[:, 0], ext[:, 1])
+            if (rcd < HW[rci] + 0.4).any(): ext = offset_poly(poly, np.minimum(sd_, 0.05))
+            r3 = poly_roof(ext, 1.6 if rustic and area > 380 else 3.4, pitch)
+            if r3 is not None:              # flat faces: every triangle with its own corners
+                Pq_, h_, uv_ = r3; V_ = np.c_[Pq_[:, 0], yt - 0.02 + h_, Pq_[:, 1]]; Ir = orient_up(V_, np.arange(len(V_))); f_ = V_[Ir].reshape(-1, 3, 3); fn_ = np.cross(f_[:, 1] - f_[:, 0], f_[:, 2] - f_[:, 0]); fn_ /= np.linalg.norm(fn_, axis=1, keepdims=True) + 1e-12
+                put(('roof', False), V_[Ir], np.repeat(fn_, 3, 0), uv_[Ir], np.arange(len(V_)))
             # soffit + fascia (from below the roof was invisible)
-            Ps_ = np.r_[np.c_[ext[:, 0], np.full(n, yt - 0.19), ext[:, 1]], [[cen[0], yt - 0.19, cen[1]]]]
-            Is_ = []
-            for k2 in range(n): Is_ += [k2, (k2 + 1) % n, n]
+            Ps_ = np.r_[np.c_[ext[:, 0], np.full(n, yt - 0.10), ext[:, 1]], np.c_[poly[:, 0], np.full(n, yt - 0.10), poly[:, 1]]]; Is_ = []           # underside of the eaves, between wall and edge
+            for k2 in range(n): Is_ += [k2, (k2 + 1) % n, n + (k2 + 1) % n, k2, n + (k2 + 1) % n, n + k2]
             Is_ = facing(Ps_, np.array(Is_), np.array([0, -1.0, 0]))
-            put(('plinth', False), Ps_, [[0, -1, 0]] * (n + 1), [(0, 0)] * (n + 1), Is_)
+            put(('plinth', False), Ps_, [[0, -1, 0]] * (2 * n), [(0, 0)] * (2 * n), Is_)
             for k2 in range(n):
                 a3, b3 = ext[k2], ext[(k2 + 1) % n]
-                Pf = np.array([[a3[0], yt - 0.13, a3[1]], [b3[0], yt - 0.13, b3[1]], [b3[0], yt - 0.36, b3[1]], [a3[0], yt - 0.36, a3[1]]])
+                Pf = np.array([[a3[0], yt - 0.02, a3[1]], [b3[0], yt - 0.02, b3[1]], [b3[0], yt - 0.24, b3[1]], [a3[0], yt - 0.24, a3[1]]])
                 nf = np.array([b3[1] - a3[1], 0, -(b3[0] - a3[0])]); nf /= np.linalg.norm(nf) + 1e-9
                 put(('gutter', False), Pf, [nf] * 4, [(0, 0)] * 4, facing(Pf, np.array([0, 1, 2, 0, 2, 3]), nf))
         nb += 1
@@ -3068,7 +3126,7 @@ def lower_verges(VE):
 
 
 def build_side_roads():
-    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB(), 'road_dirt': MB()}; cnt = 0; SK = MB()
+    MBS = {'road_side': MB(), 'road_edge': MB(), 'road_centre': MB(), 'road_dirt': MB()}; cnt = 0; SK = MB(); PD, PF = MB(), MB()
     pref = lambda m: '1DIRT_SIDE' if m == 'road_dirt' else '1ROAD_SIDE'
     for st in SIDE_STRIPS:
         P, UV, I, mname, lf, sl = st['P'], st['UV'], st['I'], st['mname'], st['lf'], st['sl']; n = len(st['q'])
@@ -3083,10 +3141,22 @@ def build_side_roads():
             out = np.c_[lf[:, 0] * sd_, np.full(n, 0.4), lf[:, 1] * sd_]
             Is = facing(Ps, np.array(Is), np.repeat(out[:-1], 2, 0))
             SK.add(Ps, np.r_[out, out], np.c_[np.r_[sl, sl] / 6, np.r_[np.zeros(n), np.ones(n) * 0.2]], Is)
+        for on_, k, k1 in ((st['portal'][0], 0, 1), (st['portal'][1], n - 1, n - 2)):          # tunnel mouth: dark opening in a concrete front
+            if not on_: continue
+            c_, d_ = (l_[k] + r_[k]) / 2, st['q'][k] - st['q'][k1]; d_ = d_ / (np.linalg.norm(d_) + 1e-9); u_ = np.array([d_[1], -d_[0]]); w_ = np.linalg.norm(l_[k] - r_[k]) / 2 + 0.5; y_ = min(P[k, 1], P[n + k, 1])
+            def panel(m_, a0, a1, h0, h1, back):
+                Q = np.array([[*(c_ + u_ * a - d_ * back), h] for a, h in ((a0, h0), (a1, h0), (a1, h1), (a0, h1))])[:, [0, 2, 1]]; N = np.array([-d_[0], 0, -d_[1]])
+                m_.add(Q, np.tile(N, (4, 1)), np.array([[a0, -h0], [a1, -h0], [a1, -h1], [a0, -h1]]) / 4, facing(Q, np.array([0, 1, 2, 0, 2, 3]), N))
+            panel(PD, -w_, w_, y_ - 0.5, y_ + 4.6, 0.0)
+            for a0, a1, h0, h1 in ((-w_ - 3.5, -w_, y_ - 1.5, y_ + 6.0), (w_, w_ + 3.5, y_ - 1.5, y_ + 6.0), (-w_, w_, y_ + 4.6, y_ + 6.0)): panel(PF, a0, a1, h0, h1, 0.15)
+            for a0, a1, h0, h1, N in ((-w_ - 3.5, -w_ - 3.5, y_ - 1.5, y_ + 6.0, [-u_[0], 0, -u_[1]]), (w_ + 3.5, w_ + 3.5, y_ - 1.5, y_ + 6.0, [u_[0], 0, u_[1]]), (-w_ - 3.5, w_ + 3.5, y_ + 6.0, y_ + 6.0, [0, 1, 0])):
+                e0, e1 = c_ + u_ * a0 - d_ * 0.15, c_ + u_ * a1 - d_ * 0.15; b_ = d_ * 11.0       # sides and top go back into the slope
+                Q = np.array([[e0[0], h0, e0[1]], [e1[0], h1, e1[1]], [e1[0] + b_[0], h1, e1[1] + b_[1]], [e0[0] + b_[0], h0, e0[1] + b_[1]]]); PF.add(Q, np.tile(N, (4, 1)), np.array([[0, 0], [0, 1], [2.7, 1], [2.7, 0]]), facing(Q, np.array([0, 1, 2, 0, 2, 3]), np.array(N, float)))
         if mb.nv > 50000:
             NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1; MBS[mname] = MB()
     for mname, mb in MBS.items():
         if mb.nv: NODES_OUT.append(kn5.Node('%s_%02d' % (pref(mname), cnt), mesh=mb.mesh(mname))); cnt += 1
+    if PD.nv: NODES_OUT.append(kn5.Node('TUNNEL_DARK', mesh=PD.mesh('tunnel_dark', cast_shadows=False))); NODES_OUT.append(kn5.Node('TUNNEL_FRONTS', mesh=PF.mesh('plinth')))
     if SK.nv:
         Pk = np.concatenate(SK.p); Ik = np.concatenate(SK.i).astype(np.int64); Nk = np.concatenate(SK.n); Uk = np.concatenate(SK.uv)
         for k, (used, inv) in enumerate(chunk_by_xy(Pk, Ik, 300.0)):
@@ -3587,7 +3657,7 @@ def write_ai_and_notes(W_):
     notes = []      # pace notes disabled on request (tools/pacenotes.py kept for later)
     la0 = LAT0 + (-CZ[I_START]) / MY; lo0 = LON0 + CX[I_START] / MX
     mats = list(MATS)
-    grass = [m for m in mats if m in ('grass', 'grass_dk', 'lawn', 'lawn_dk', 'field', 'field_dk', 'verge')]
+    grass = [m for m in mats if m.startswith('grass') or m in ('lawn', 'field', 'verge')]
     roads = [m for m in mats if m.startswith('road')]
     W_(os.path.join(E, 'ext_config.ini'), '''[BASIC]
 LATITUDE=%.4f
@@ -3649,11 +3719,10 @@ def main():
     nm_grass = tex_normal('grass', 1024, (5, 5)); nm_lawn = tex_normal('lawn', 1024, (5, 5)); nm_ground = tex_normal('ground', 1024, (5, 5))
     for m_, nm_ in (('grass', nm_grass), ('lawn', nm_lawn), ('field', nm_grass), ('forest_floor', nm_ground)):
         mat(m_, m_ + '.dds', normal=nm_, ksAmbient=0.42, ksDiffuse=0.42)
-    TEX['grass_dk.dds'] = tex_tileable((54, 74, 36), (92, 108, 58), 1.0, 15, 1024, grass_extra, ('grass', (5, 5), 0.9))
-    TEX['lawn_dk.dds'] = tex_tileable((60, 84, 40), (98, 114, 62), 1.0, 16, 1024, grass_extra, ('lawn', (5, 5), 0.8))
-    TEX['field_dk.dds'] = tex_tileable((74, 86, 46), (112, 110, 70), 1.0, 17, 1024, grass_extra, ('grass', (5, 5), 0.8))
-    for m_, nm_ in (('grass_dk', nm_grass), ('lawn_dk', nm_lawn), ('field_dk', nm_grass)):
-        mat(m_, m_ + '.dds', normal=nm_, ksAmbient=0.42, ksDiffuse=0.42)
+    for m_, tn_ in zip(GRASS_TONES, ((0.86, 0.93, 0.86), (0.93, 0.965, 0.93), None, (1.055, 1.02, 1.03), (1.11, 1.045, 1.06))):      # one meadow in five shades, same blades: the change does not show
+        if tn_: TEX[m_ + '.dds'] = tex_tileable((66, 84, 42), (112, 120, 68), 1.15, 5, 1024, grass_extra, ('grass', (5, 5), 0.9), tint=tn_); mat(m_, m_ + '.dds', normal=nm_grass, ksAmbient=0.42, ksDiffuse=0.42)
+    px_ = lambda b_: np.asarray(Image.open(io.BytesIO(b_)).convert('RGB')).astype(np.float32); fm_ = np.clip(fft_noise(1024, 0.8, 72) * 1.3 + 0.5, 0, 1)[..., None]
+    TEX['forest_mix.dds'] = dds.encode(np.clip(px_(TEX['forest_floor.dds']) * fm_ + px_(TEX['grass.dds']) * (1 - fm_), 0, 255).astype(np.uint8)); mat('forest_mix', 'forest_mix.dds', normal=nm_ground, ksAmbient=0.42, ksDiffuse=0.42)
     for k_, im_ in enumerate(far_textures()):
         TEX['far%d.dds' % k_] = dds.encode(im_); mat('far%d' % k_, 'far%d.dds' % k_, ksAmbient=0.50, ksDiffuse=0.36)
     TEX['tree_shadow.dds'] = tex_shadow()
@@ -3666,6 +3735,7 @@ def main():
     for k, (wc, sc_) in enumerate(FACADES):
         TEX['facade%d.dds' % k] = tex_facade(wc, sc_, 100 + k); mat('facade%d' % k, 'facade%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
         TEX['facadeg%d.dds' % k] = tex_facade(wc, sc_, 100 + k, garage=True); mat('facadeg%d' % k, 'facadeg%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
+    TEX['tunnel_dark.dds'] = dds.solid((9, 9, 10)); mat('tunnel_dark', 'tunnel_dark.dds', ksAmbient=0.25, ksDiffuse=0.05, ksSpecular=0.0)
     TEX['gutter.dds'] = dds.solid((118, 98, 78)); mat('gutter', 'gutter.dds', ksAmbient=0.4, ksDiffuse=0.45, ksSpecular=0.3, ksSpecularEXP=30.0)
     rl_ = np.zeros((128, 256, 4), np.uint8); rl_[..., :3] = (40, 42, 44)
     rl_[:10, :, 3] = 255; rl_[-8:, :, 3] = 255

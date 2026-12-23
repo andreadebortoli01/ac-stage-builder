@@ -43,7 +43,7 @@ def main(sid, tris=None, course_edges=None):
     if tris is not None: T, K = [tris[0]], [tris[1]]
     for n in walk(kn5.read(os.path.join(TR, sid, sid + '.kn5'), with_geo=True)['root']) if tris is None else ():
         m = re.match(r'^\d+([A-Z]+)', n['name'])
-        if 'v' not in n or not m or m.group(1) == 'WALL': continue
+        if 'v' not in n or not m or m.group(1) == 'WALL' or 'AIFIX' in n['name']: continue          # the invisible patches would hide a real gap
         t = n['v'][:, :3][n['idx'].reshape(-1, 3)].astype(np.float64); t = t[kd.query(t.mean(1)[:, [0, 2]], distance_upper_bound=RANGE + 60)[0] < np.inf]
         T.append(t); K.append(np.full(len(t), names.index(m.group(1)) if m.group(1) in names[:2] else 2))
     R = Rays(np.concatenate(T), np.concatenate(K)); out = ['Road continuity check %s' % sid]; bad = []

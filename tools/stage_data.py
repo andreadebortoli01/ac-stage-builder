@@ -65,8 +65,8 @@ def _osm_box(box, nodes, ways, poi, depth=0):
 
 
 def fetch_osm(D, bb):
-    out = os.path.join(D, 'osm_all.json')
-    if os.path.exists(out):
+    out = os.path.join(D, 'osm_all.json'); old = os.path.exists(out)
+    if old:
         with open(out) as f:
             if 'poi' in json.load(f): print('osm: cached'); return
         print('osm: file of an older version (no signs, lamps, barriers), downloading again')
@@ -74,7 +74,10 @@ def fetch_osm(D, bb):
     nodes = {}; ways = {}; poi = {}
     tiles = [(lo, la, min(lo + step, lo1), min(la + step, la1)) for la in np.arange(la0, la1, step) for lo in np.arange(lo0, lo1, step)]
     for k, box in enumerate(tiles):
-        _osm_box(box, nodes, ways, poi)
+        try: _osm_box([float(v) for v in box], nodes, ways, poi)
+        except SystemExit as e:
+            if not old: raise
+            print('osm: %s; going on with the file already here (no signs, lamps, barriers)' % e); return
         print('  OSM %d/%d: %d nodi, %d elementi' % (k + 1, len(tiles), len(nodes), len(ways)), flush=True)
     with open(out, 'w') as f: json.dump({'nodes': nodes, 'ways': ways, 'poi': poi}, f)
 
