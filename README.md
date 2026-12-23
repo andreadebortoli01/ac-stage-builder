@@ -9,6 +9,10 @@ downloads the data, builds the track and installs it into AC.
 
 Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 
+<p align="center"><img src="docs/img/povo.jpg" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo.jpg" width="49%" alt="Demo - Cevo"></p>
+
+<p align="center"><sub>Stages built by the tool, drawn by its own renderer (<code>tools/cover.py</code>), not screenshots of the game.</sub></p>
+
 ## What it generates
 
 - Road from the OpenStreetMap route, smoothed with a minimum hairpin radius
@@ -21,7 +25,8 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 - Mountains all over Italy: 36 km of real relief (Copernicus 30 m) with the Sentinel-2 photo at 10 m; in the first 2-3 km the photo
   is sharpened with a 1 m map of tree heights: edges of the woods, clearings and single crowns are where they really are
 - Elevation from the TINITALY 10 m DTM (INGV): robust profile with a grade limit and crest/dip checks
-- Bridges (deck, parapets, piers), sloping roundabouts with islands, blended junctions
+- Bridges (deck, parapets, piers), side roads that enter the mountain at a tunnel mouth, sloping roundabouts with islands, blended
+  junctions
 - Terrain, forests (OSM + Sentinel-2), contour-following vineyards, rock on cuttings, OSM buildings
 - Trees where they really stand and as tall as they really are (Meta / WRI canopy heights); species (chestnut, oak, beech, ash, birch,
   spruce, pine) from OSM leaf type or altitude, not surveyed one by one
