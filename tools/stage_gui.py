@@ -138,7 +138,7 @@ function describe(){ clearTimeout(descTimer); descTimer=setTimeout(async()=>{
 async function search(){ const q=document.getElementById('q').value; if(!q) return;
   const r=await (await fetch('/api/search?q='+encodeURIComponent(q))).json(); if(r.length) map.setView([+r[0].lat,+r[0].lon],14); }
 const PH=[['dati','Scarico strade, case e boschi (OSM)'],['dtm','Scarico le quote (DTM 10 m)'],['far','Scarico il rilievo all\'orizzonte'],['sat','Immagine satellitare'],
-          ['route','Calcolo il tracciato'],['terrain','Terreno'],['houses','Case'],['trees','Alberi e vigneti'],['built','Salvataggio pista'],['check','Controllo qualit\u00e0'],['inst','Installazione in AC']];
+          ['route','Calcolo il tracciato'],['terrain','Terreno'],['houses','Case'],['trees','Alberi e vigneti'],['built','Salvataggio pista'],['check','Controllo qualit\u00e0'],['cover','Copertina'],['inst','Installazione in AC']];
 function progress(log){
   const has=s=>log.indexOf(s)>=0; let p=2, cur='dati';
   const m=[...log.matchAll(/OSM (\d+)\/(\d+)/g)].pop(); if(m){p=2+8*m[1]/m[2];}
@@ -148,7 +148,7 @@ function progress(log){
   if(has('s2 mosaic')||has('s2: cached')){p=45;cur='route';}
   if(has('route total')){p=52;cur='terrain';} if(has('terrain points')){p=62;cur='houses';}
   if(has('buildings ')){p=70;cur='trees';} if(has('vine rows')){p=85;cur='built';}
-  if(has('track built')){p=90;cur='check';} if(has('@@FASE installazione')){p=96;cur='inst';} if(has('installed ->')){p=100;cur='';}
+  if(has('track built')){p=90;cur='check';} if(has('@@FASE copertina')){p=94;cur='cover';} if(has('@@FASE installazione')){p=96;cur='inst';} if(has('installed ->')){p=100;cur='';}
   const ci=PH.findIndex(x=>x[0]==cur);
   document.getElementById('phases').innerHTML=PH.map((x,i)=>`<div class="ph ${i<ci||cur==''?'ok':(i==ci?'on':'')}">${i<ci||cur==''?'&#10004;':(i==ci?'<span class="spin"></span>':'&#9675;')} ${x[1]}</div>`).join('');
   document.getElementById('barf').style.width=p+'%'; document.getElementById('phase').textContent=ci>=0?PH[ci][1]:'Fatto';
@@ -171,7 +171,10 @@ function attach(rname){
       const res=document.getElementById('res');
       if(s.stopped){res.className='res err';res.textContent='Fermato.';}
       else if(s.ok){res.className='res ok';const rep=(s.log.match(/^.*km, elevation.*$/m)||[''])[0];
-        const w=(s.log.match(/WARNING/g)||[]).length; res.innerHTML=`&#10004; <b>${r.name}</b> installata: in Content Manager cerca &laquo;${r.name}&raquo;.<br>${rep}<br>${w?w+' punti da controllare (vedi registro)':'Nessun problema rilevato.'}`;}
+        const w=(s.log.match(/WARNING/g)||[]).length, sid=job.replace(/_\d+$/,'');
+        const rd=k=>{const m=s.log.match(new RegExp('^'+k+'.*?(\\d+) interruptions.*?(\\d+) steps','m')); return m?[+m[1],+m[2]]:null;}, a=rd('course'), b=rd('side roads, middle');
+        const txt=(n,x)=>x?`${n}: ${x[0]+x[1]?x[0]+' interruzioni, '+x[1]+' scalini':'nessuna interruzione, nessuno scalino'}<br>`:'';
+        res.innerHTML=`<img src="/api/cover?id=${sid}&t=${Date.now()}" style="width:100%;border-radius:8px;margin-bottom:8px" onerror="this.remove()">&#10004; <b>${r.name}</b> installata: in Content Manager cerca &laquo;${r.name}&raquo;.<br>${rep}<br>${txt('Strada della prova',a)}${txt('Strade laterali',b)}${w?w+' punti da controllare (vedi registro)':''}`;}
       else{res.className='res err';res.textContent='Errore: apri "Dettagli tecnici" per il messaggio.';}
       loadList();}
   },1500);
@@ -297,10 +300,13 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(out))
         if u.path == '/api/stage':
             return self.send(200, open(os.path.join(STAGES, slug(q['id'][0]) + '.json'), encoding='utf8').read())
+        if u.path == '/api/cover':
+            fp = os.path.join(ROOT, 'build', 'tracks', slug(q['id'][0]), 'ui', 'preview.png')
+            return self.send(200, open(fp, 'rb').read(), 'image/png') if os.path.exists(fp) else self.send(404, '{}')
         if u.path == '/api/log':
             jid = q['id'][0]; j = JOBS.get(jid, {})
             lp = os.path.join(LOGS, jid + '.txt')
-            try: log = open(lp, encoding='utf8', errors='replace').read()[-6000:]
+            try: log = open(lp, encoding='utf8', errors='replace').read()[-12000:]
             except Exception: log = ''
             if not j and os.path.exists(lp):   # job started by a previous run of this app: infer its state from the log
                 done = 'installed ->' in log; failed = 'Traceback' in log or 'Error' in log
@@ -344,13 +350,13 @@ class H(BaseHTTPRequestHandler):
         old = os.path.join(STAGES, sid + '.json')
         if os.path.exists(old):   # keep hand-made extras (pads, widths, ...)
             prev = json.load(open(old, encoding='utf8'))
-            for k in ('pads', 'widths', 'approach', 'beyond', 'start_offset', 'min_radius'):
+            for k in ('pads', 'widths', 'approach', 'beyond', 'start_offset', 'min_radius', 'guardrails'):
                 if k in prev and k not in cfg: cfg[k] = prev[k]
             # new points -> data must be re-downloaded if the area changed
             meta = os.path.join(ROOT, 'data', 'stages', sid, 'meta.json')
             if prev.get('finish') != cfg['finish'] or prev.get('waypoints') != cfg['waypoints']:
                 if os.path.exists(meta): os.remove(meta)
-                for f in ('osm_all.json', 'tinitaly.npz', 'far.npz', 's2_mosaic.jpg'):
+                for f in ('osm_all.json', 'tinitaly.npz', 'far.npz', 's2_mosaic.jpg', 'far_photo.jpg', 'canopy.npz'):
                     fp = os.path.join(ROOT, 'data', 'stages', sid, f)
                     if os.path.exists(fp): os.remove(fp)
         json.dump(cfg, open(old, 'w', encoding='utf8'), indent=2, ensure_ascii=False)

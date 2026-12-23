@@ -79,6 +79,9 @@ def detail(slot, size, reps, strength=1.0):
     if ph is None: return None
     t = tiled(ph, size, reps)
     ratio = t / np.maximum(t.mean((0, 1)), 1.0)
+    if slot == 'asphalt':            # the photo repeats every 3 m: without its large stains nobody notices
+        from scipy.ndimage import gaussian_filter
+        g = gaussian_filter(ratio.mean(2), size[0] / reps[0] / 16, mode='wrap'); ratio = ratio / g[..., None] ** 0.9
     return 1.0 + (ratio - 1.0) * strength
 
 

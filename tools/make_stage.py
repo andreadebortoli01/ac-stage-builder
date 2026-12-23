@@ -10,8 +10,8 @@ AC = ac_tracks()
 if not AC:
     raise SystemExit('Assetto Corsa folder not found: set it in the app (Cartella Assetto Corsa)')
 
-# tree sprites come from the Kunos tracks of the local AC install (personal use, never redistributed)
-if not os.path.exists(os.path.join(ROOT, 'data', 'tree_atlas.png')):
+# optional ("kunos_trees": true): tree sprites from the Kunos tracks of the local AC install (personal use, never redistributed)
+if CFG.get('kunos_trees') and not os.path.exists(os.path.join(ROOT, 'data', 'tree_atlas.png')):
     print('@@FASE alberi', flush=True)
     env = dict(os.environ, AC_ROOT=find_ac())
     subprocess.check_call(py_cmd('extract_kunos_trees.py'), env=env)
@@ -25,6 +25,9 @@ print('@@FASE controllo', flush=True)
 subprocess.call(py_cmd('validate_ai.py', sid, '--fix'))
 subprocess.call(py_cmd('check_stage.py', sid))
 subprocess.call(py_cmd('check_terrain.py', sid))
+if BUILDER == 'build_track.py': subprocess.call(py_cmd('check_roads.py', sid))       # steps and interruptions of every road, driven on the finished model
+print('@@FASE copertina', flush=True)
+subprocess.call(py_cmd('cover.py', sid))
 print('@@FASE installazione', flush=True)
 dst = os.path.join(AC, sid)
 if os.path.exists(dst): shutil.rmtree(dst)

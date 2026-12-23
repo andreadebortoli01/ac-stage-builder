@@ -1,5 +1,6 @@
 """Write uncompressed 32-bit BGRA DDS with full mip chain from an RGBA numpy array (H,W,4 uint8)."""
 import struct
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
@@ -54,8 +55,13 @@ def _bc3_level(img):
     H4, W4 = (h + 3) // 4 * 4, (w + 3) // 4 * 4
     if (H4, W4) != (h, w):
         img = np.pad(img, ((0, H4 - h), (0, W4 - w), (0, 0)), mode='edge')
-    b = img.reshape(H4 // 4, 4, W4 // 4, 4, 4).transpose(0, 2, 1, 3, 4).reshape(-1, 16, 4).astype(np.int32)
-    n = len(b)
+    b = img.reshape(H4 // 4, 4, W4 // 4, 4, 4).transpose(0, 2, 1, 3, 4).reshape(-1, 16, 4); K = 8192      # small pieces stay in the processor cache
+    if len(b) <= K: return _bc3_blocks(b)
+    with ThreadPoolExecutor(3) as ex: return b''.join(ex.map(lambda k: _bc3_blocks(b[k:k + K]), range(0, len(b), K)))
+
+
+def _bc3_blocks(b):
+    b = b.astype(np.int32); n = len(b)
     # ---- alpha block
     a = b[:, :, 3]
     a0 = a.max(1); a1 = a.min(1)

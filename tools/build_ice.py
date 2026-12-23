@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter, gaussian_filter1d, distance_transform
 from scipy.spatial import cKDTree
 from matplotlib.path import Path as MPath
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from paths import WORK as ROOT
+from paths import WORK as ROOT, APP
 import kn5, dds
 
 CFG = json.load(open(next(a for a in sys.argv[1:] if a.endswith('.json')), encoding='utf8'))
@@ -291,8 +291,22 @@ TEX['lamp.dds'] = dds.solid((250, 248, 230))
 TEX['ice_lane.dds'] = tex_ice_lane()
 TEX['ice_plaza.dds'] = tex_ice_plaza()
 TEX['rock.dds'] = tex_rock()
-TEX['conifer.dds'] = dds.encode(rgba(np.stack([28 + noise(256, 1.0, 41) * 8, 52 + noise(256, 1.0, 41) * 10, 36 + noise(256, 1.0, 41) * 8], -1)))
-TEX['conifer_snow.dds'] = tex_snow((240, 243, 248), 42, var=6)
+
+
+def tex_conifers():
+    """the spruces of the tree atlas with fresh snow lying on the branches: (texture, [(u0, v0, u1, v1, width / height)])"""
+    A = Image.open(os.path.join(APP, 'assets', 'tree_atlas.webp')).convert('RGBA'); J = [q for q in json.load(open(os.path.join(APP, 'assets', 'tree_atlas.json'))) if q['kind'] == 'conifer'][:5]
+    W_, H_ = 2048, 1024; o = Image.new('RGBA', (W_, H_)); R = []; x = 6
+    for q in J:
+        im = A.crop((round(q['uv'][0] * A.width), round(q['uv'][1] * A.height), round(q['uv'][2] * A.width), round(q['uv'][3] * A.height))); w = min(int(1000 * q['asp'] * 0.72), 396); im = im.resize((w, 1000), Image.LANCZOS)
+        a = np.asarray(im).astype(np.float32); al = a[..., 3] / 255; up = np.zeros_like(al)
+        for d, k in ((3, 0.5), (7, 0.5), (12, 0.35)): up[d:] += k * np.clip(al[d:] - al[:-d], 0, 1)          # upper side of every branch
+        n_ = noise(1024, 1.1, 91)[:1000, :w]; cov = np.clip(gaussian_filter(up, 1.6) * 1.9 + gaussian_filter(al, 9) * 0.34 + n_ * 0.16 - 0.10, 0, 0.94)[..., None]
+        a[..., :3] = a[..., :3] * 0.72 * (1 - cov) + np.array([236, 240, 247], np.float32) * (0.90 + 0.08 * n_[..., None]) * cov; o.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)), (x, 12)); R.append((x / W_, 12 / H_, (x + w) / W_, 1012 / H_, w / 1000)); x += w + 12
+    b = np.asarray(o).copy(); m = b[..., 3] < 60; b[m, :3] = (120, 130, 128); return dds.encode(b, alpha_coverage=0.2), R          # (no dark halo)
+
+
+TEX['conifer.dds'], CONIFERS = tex_conifers()
 TEX['trunk.dds'] = dds.solid((70, 50, 38))
 TEX['roof.dds'] = tex_snow((246, 247, 250), 51, var=5)
 TEX['facade0.dds'] = tex_facade((150, 100, 60), 61, wood=True)
@@ -314,8 +328,7 @@ mat('lamp', 'lamp.dds', ksAmbient=0.6, ksDiffuse=0.4, ksEmissive=(1.5, 1.5, 1.3)
 mat('ice_lane', 'ice_lane.dds', ksAmbient=0.42, ksDiffuse=0.4, ksSpecular=0.55, ksSpecularEXP=80.0)
 mat('ice_plaza', 'ice_plaza.dds', ksAmbient=0.44, ksDiffuse=0.4, ksSpecular=0.45, ksSpecularEXP=60.0)
 mat('rock', 'rock.dds', ksAmbient=0.42, ksDiffuse=0.45)
-mat('conifer', 'conifer.dds', ksAmbient=0.4, ksDiffuse=0.45)
-mat('conifer_snow', 'conifer_snow.dds', ksAmbient=0.5, ksDiffuse=0.42)
+mat('conifer', 'conifer.dds', shader='ksTree', at=True, ksAmbient=0.42, ksDiffuse=0.24, ksSpecularEXP=20.0, ksAlphaRef=0.2)
 mat('trunk', 'trunk.dds')
 mat('roof', 'roof.dds', ksAmbient=0.5, ksDiffuse=0.42)
 for k in range(3): mat('facade%d' % k, 'facade%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
@@ -521,25 +534,15 @@ emit_mb('1ROAD_STREET', rmb, 'road_snow')
 emit_mb('1ROAD_ENTRANCE', emb, 'road_snow')
 
 # ------------------------------------------------------------------ conifers (dark, low slopes below the tree line, not on the lake)
-def conifer(mb_g, mb_s, mb_t, x, y, z, h, r):
-    nseg = 7; a = np.linspace(0, 2 * np.pi, nseg, endpoint=False)
-    for k_, (y0, y1, rr) in enumerate(((0.18, 0.62, 1.0), (0.45, 0.85, 0.72), (0.70, 1.0, 0.45))):
-        ring_ = np.c_[x + np.cos(a) * r * rr, np.full(nseg, y + h * y0), z + np.sin(a) * r * rr]
-        tip = np.array([[x, y + h * y1, z]])
-        Pc = np.r_[ring_, tip]; Ic = []
-        for i in range(nseg): Ic += [i, (i + 1) % nseg, nseg]
-        Ic = facing(Pc, np.array(Ic), np.array([Pc[[i, (i + 1) % nseg, nseg]].mean(0) - [x, y + h * (y0 + y1) / 2, z] for i in range(nseg)]))
-        Nc = Pc - [x, y + h * y0 - r, z]; Nc /= np.linalg.norm(Nc, axis=1, keepdims=True)
-        (mb_s if k_ == 2 else mb_g).add(Pc, Nc, np.c_[np.arange(nseg + 1) / nseg, np.r_[np.zeros(nseg), [1]]], Ic)
-        # snow caps on the lower layers: a flat white ring on top of each skirt
-        if k_ < 2:
-            cap = np.r_[ring_ * [1, 1, 1] + [0, 0.05, 0], tip - [0, h * 0.12, 0]]
-            cap[:nseg, 0] = x + (cap[:nseg, 0] - x) * 0.82; cap[:nseg, 2] = z + (cap[:nseg, 2] - z) * 0.82
-            cap[:nseg, 1] += h * 0.1
-            Icap = facing(cap, np.array(Ic), np.array([0, 1.0, 0]))
-            mb_s.add(cap, np.tile([0, 1.0, 0], (nseg + 1, 1)), np.zeros((nseg + 1, 2)), Icap)
-    Pt = np.array([[x - 0.25, y - 0.3, z], [x + 0.25, y - 0.3, z], [x + 0.25, y + h * 0.2, z], [x - 0.25, y + h * 0.2, z]])
-    mb_t.add(np.r_[Pt, Pt], np.tile([0, 0, 1.0], (8, 1)), np.zeros((8, 2)), np.r_[[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]])
+def conifers(name, X, Y, Z, h):
+    """snowy spruces: pictures on three crossed planes"""
+    n = len(X); sp = np.array(CONIFERS)[RNG.integers(0, len(CONIFERS), n)]; hw = sp[:, 4] * h / 2 * RNG.uniform(0.9, 1.15, n); rot = RNG.uniform(0, math.pi, n); Ps, Us, Ns = [], [], []
+    for q in range(3):
+        c, s_ = np.cos(rot + q * math.pi / 3) * hw, np.sin(rot + q * math.pi / 3) * hw
+        for sx, up, u, v in ((-1, 0, 0, 3), (1, 0, 2, 3), (1, 1, 2, 1), (-1, 1, 0, 1)):
+            Ps.append(np.c_[X + sx * c, Y - 0.4 + up * (h + 0.4), Z + sx * s_]); Us.append(sp[:, [u, v]]); N = np.c_[sx * c * 0.55 / hw, np.full(n, 0.8 + 0.3 * up), sx * s_ * 0.55 / hw]; Ns.append(N / np.linalg.norm(N, axis=1, keepdims=True))
+    P, U, N = (np.stack(a_, 1).reshape(-1, a_[0].shape[1]) for a_ in (Ps, Us, Ns)); I = (np.arange(n * 3)[:, None] * 4 + np.array([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2])[None, :])
+    emit(name, P, N, U, I.reshape(-1), 'conifer', lod_out=2500.0)
 
 
 try:
@@ -551,7 +554,7 @@ try:
         return im[py, px]
 except Exception:
     sat_lum = None
-mg, ms, mt = MB(), MB(), MB(); ntree = 0
+trees_ = []
 for spacing, r0, r1 in ((10.0, 0, 650), (17.0, 650, 1500)):
     tx_, tz_ = np.meshgrid(np.arange(CX0 - r1, CX0 + r1, spacing), np.arange(CZ0 - r1, CZ0 + r1, spacing))
     tx_ = tx_.ravel() + RNG.uniform(-0.45, 0.45, tx_.size) * spacing; tz_ = tz_.ravel() + RNG.uniform(-0.45, 0.45, tz_.size) * spacing
@@ -562,11 +565,9 @@ for spacing, r0, r1 in ((10.0, 0, 650), (17.0, 650, 1500)):
     if sat_lum is not None: ok &= sat_lum(tx_, tz_) < 72
     uu, vv = xz2uv(tx_, tz_); ok &= ~in_plaza(uu, vv, m=30)
     ok &= _rkd.query(np.c_[tx_, tz_])[0] > _rh[_rkd.query(np.c_[tx_, tz_])[1]] + 4.0
-    for x, z, y in zip(tx_[ok], tz_[ok], hh[ok]):
-        h = RNG.uniform(9, 19); conifer(mg, ms, mt, x, y, z, h, h * RNG.uniform(0.22, 0.3)); ntree += 1
-        if mg.nv > 40000: emit_mb('TREES_G%d' % ntree, mg, 'conifer'); emit_mb('TREES_S%d' % ntree, ms, 'conifer_snow'); mg, ms = MB(), MB()
-emit_mb('TREES_G_END', mg, 'conifer'); emit_mb('TREES_S_END', ms, 'conifer_snow'); emit_mb('TREES_T', mt, 'trunk', cast_shadows=False)
-print('conifers', ntree)
+    trees_.append(np.c_[tx_[ok], hh[ok], tz_[ok], RNG.uniform(9, 21, int(ok.sum()))])
+trees_ = np.concatenate(trees_); conifers('TREES', *trees_.T)
+print('conifers', len(trees_))
 
 # ------------------------------------------------------------------ village buildings (OSM)
 hb = {}
