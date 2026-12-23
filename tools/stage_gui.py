@@ -7,7 +7,7 @@ import os, sys, json, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run, foreign_track
 first_run()
 STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
@@ -500,7 +500,7 @@ class H(BaseHTTPRequestHandler):
         if old and (d['name'].strip() == old['name'] or sid == old['id']): sid = old['id']      # the id may come from another name (povo = Trento - Povo)
         else:                                  # a new stage never overwrites an existing one
             base, k = sid, 2
-            while os.path.exists(stage_path(sid)): sid = '%s_%d' % (base, k); k += 1
+            while os.path.exists(stage_path(sid)) or foreign_track(sid): sid = '%s_%d' % (base, k); k += 1
         if any(j['running'] and re.sub(r'_\d+$', '', i) == sid for i, j in JOBS.items()): return self.send(200, json.dumps({'error': 'Questa pista \u00e8 gi\u00e0 in creazione.'}))
         cfg = make_cfg(d, sid, old); txt = json.dumps(cfg, indent=2, ensure_ascii=False)
         if old and sid == old['id']: drop_data(sid, old, cfg)

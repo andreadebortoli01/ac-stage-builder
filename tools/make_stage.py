@@ -2,13 +2,15 @@
 usage: python tools/make_stage.py stages/<id>.json"""
 import sys, os, json, shutil, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from paths import WORK as ROOT, py_cmd, ac_tracks, find_ac
+from paths import WORK as ROOT, py_cmd, ac_tracks, find_ac, foreign_track
 
 cfg = sys.argv[1]; CFG = json.load(open(cfg, encoding='utf8')); sid = CFG['id']
 BUILDER = 'build_ice.py' if CFG.get('type') == 'ice' else 'build_track.py'      # ice plaza circuit or A-to-B stage
 AC = ac_tracks()
 if not AC:
     raise SystemExit('Assetto Corsa folder not found: set it in the app (Cartella Assetto Corsa)')
+if foreign_track(sid):
+    raise SystemExit('Assetto Corsa already has a track in the folder "%s" that was not made by this tool: give the stage another name' % sid)
 
 # optional ("kunos_trees": true): tree sprites from the Kunos tracks of the local AC install (personal use, never redistributed)
 if CFG.get('kunos_trees') and not os.path.exists(os.path.join(ROOT, 'data', 'tree_atlas.png')):
