@@ -244,10 +244,13 @@ function attach(id,name){
     clearInterval(timer); $('go').disabled=false; $('prog').hidden=true; result(s,id.replace(/_\d+$/,''),name,zone,z); loadList();
   })();
 }
+function reason(log){      // the last line of the script that failed, not the traceback make_stage adds after it
+  const k=log.lastIndexOf('Traceback (most recent call last):'); if(k>0&&log.indexOf('CalledProcessError',k)>0) log=log.slice(0,k);
+  return (log.split('\n').filter(l=>l.trim()&&!l.startsWith('@@')).pop()||'').slice(0,300); }
 function result(s,sid,name,zone,z){
   const res=$('res'); res.hidden=false; res.className='res '+(s.ok&&!s.stopped?'ok':'err');
   if(s.stopped){ res.textContent='Creazione fermata.'; return; }
-  if(!s.ok){ res.innerHTML=`<b>Creazione non riuscita.</b><p>${esc((s.log.split('\n').filter(l=>l.trim()&&!l.startsWith('@@')).pop()||'').slice(0,300))}</p><p>Il registro completo \u00e8 in \u00abDettagli tecnici\u00bb.</p>`; return; }
+  if(!s.ok){ res.innerHTML=`<b>Creazione non riuscita.</b><p>${esc(reason(s.log))}</p><p>Il registro completo \u00e8 in \u00abDettagli tecnici\u00bb.</p>`; return; }
   const n=(v,one,many)=>v==1?'1 '+one:v+' '+many;
   const road=(k,label)=>{ const m=s.log.match(new RegExp('^'+k+'.*?(\\d+) interruptions.*?(\\d+) steps','m')); if(!m) return ''; const a=+m[1], b=+m[2]; return `<p>${label}: ${a+b?n(a,'interruzione','interruzioni')+', '+n(b,'scalino','scalini'):'nessuna interruzione, nessuno scalino'}</p>`; };
   const e=s.log.match(/: ([\d.]+) km, elevation (-?\d+) -> (-?\d+) m.*max grade ([\d.]+)%/), w=(s.log.match(/^WARNING/gm)||[]).length;
