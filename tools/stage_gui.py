@@ -1,5 +1,8 @@
-"""Map GUI to create Assetto Corsa stages: click start / waypoints / finish, then build & install.
-usage: python tools/stage_gui.py      (opens http://127.0.0.1:8765 in the browser)"""
+"""Map GUI to create Assetto Corsa tracks, then build & install them: a stage from A to B (click start / waypoints / finish)
+or an open-world zone (click its centre, choose the side).
+usage: python tools/stage_gui.py      (opens http://127.0.0.1:8765 in the browser)
+ACSB_PORT=<port> uses another port, ACSB_NO_BROWSER=1 does not open the browser.
+Links that open the page ready to go: #zona=45.8155,11.966,3 (centre, km)  #prova=45.8095,11.9751;45.8283,11.9400"""
 import os, sys, json, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
@@ -9,193 +12,270 @@ first_run()
 STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
 JOBS = {}
+PORT = int(os.environ.get('ACSB_PORT') or 8765); URL = 'http://127.0.0.1:%d' % PORT
+ZONE_KM = (2, 3, 4)          # sides (km) offered for an open-world zone: add a bigger one here
 
 HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS per Assetto Corsa</title><link rel="icon" href="/logo.svg">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
- :root{--bg:#171a1f;--panel:#20242b;--card:#272c34;--line:#363c46;--txt:#e9ecf0;--mut:#9aa3ae;--acc:#f5b400;--blue:#3d7be0;--red:#e8413a;--green:#2ecc71}
- *{box-sizing:border-box} html,body{margin:0;height:100%;font-family:'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--txt)}
- #map{position:absolute;left:380px;right:0;top:0;bottom:0}
- #side{position:absolute;left:0;top:0;bottom:0;width:380px;overflow:auto;background:var(--panel);border-right:1px solid var(--line)}
- header{padding:16px 18px 12px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#2a2f38,#1e2228)}
- header h1{margin:0;font-size:19px;letter-spacing:.3px} header h1 b{color:var(--acc)} header div{font-size:12px;color:var(--mut);margin-top:3px}
- .card{margin:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
- .card h2{margin:0 0 8px;font-size:13.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--acc);display:flex;align-items:center;gap:8px}
- .num{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--acc);color:#111;font-size:12px;font-weight:700}
- .hint{font-size:12.5px;color:var(--mut);line-height:1.5} .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 5px 0 0;vertical-align:-1px;border:1px solid #fff8}
- label{display:block;font-size:11.5px;color:var(--mut);margin:9px 0 3px}
- input[type=text],input[type=number],select{width:100%;padding:8px 9px;border-radius:7px;border:1px solid var(--line);background:#171a1f;color:#fff;font-size:13.5px}
- input:focus{outline:1px solid var(--acc)}
- button{padding:9px 12px;border:0;border-radius:7px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer;font-size:13px}
- button:hover{filter:brightness(1.12)} button.sec{background:#3a404a} button.big{width:100%;padding:12px;font-size:15px;background:var(--acc);color:#111;margin-top:10px}
- button.stop{background:var(--red);width:100%;margin-top:8px} button:disabled{opacity:.45;cursor:default;filter:none}
- .row{display:flex;gap:7px;margin-top:8px} .row>*{flex:1}
- .stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px}
- .stat{background:#1b1f25;border-radius:7px;padding:7px 8px;text-align:center} .stat b{display:block;font-size:16px;color:#fff} .stat span{font-size:10.5px;color:var(--mut)}
- #prof{width:100%;height:110px;margin-top:8px;background:#1b1f25;border-radius:7px}
- .bar{height:10px;background:#1b1f25;border-radius:6px;overflow:hidden;margin-top:10px} .bar div{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#ffd75e);transition:width .6s}
- .phases{margin-top:8px;font-size:12.5px} .ph{display:flex;align-items:center;gap:7px;padding:2px 0;color:var(--mut)} .ph.on{color:#fff} .ph.ok{color:var(--green)}
- .spin{width:12px;height:12px;border:2px solid #fff3;border-top-color:var(--acc);border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block}
- @keyframes sp{to{transform:rotate(360deg)}}
- details{margin-top:8px} summary{cursor:pointer;font-size:12px;color:var(--mut)}
- #log{white-space:pre-wrap;font:11px Consolas,monospace;background:#0f1114;color:#9fe39f;border-radius:7px;padding:8px;margin-top:6px;max-height:220px;overflow:auto}
- .res{margin-top:10px;font-size:13px;padding:9px;border-radius:7px;display:none} .res.ok{background:#1f3a2a;color:#9ff0bd;display:block} .res.err{background:#3d1f1f;color:#ffb3b3;display:block}
- .leaflet-container{background:#1b1f25}
-</style></head><body>
-<div id="side">
- <header><img src="/logo.svg" width="46" height="46" style="float:left;margin:0 12px 0 0"><h1>Creatore <b>PS</b> &rarr; Assetto Corsa</h1><div>Strade reali da OpenStreetMap, quote TINITALY, installazione automatica</div><div style="margin-top:4px">&copy; Andrea De Bortoli &middot; <a style="color:#f5b400" href="https://github.com/andreadebortoli01" target="_blank">github.com/andreadebortoli01</a></div></header>
- <div class="card"><h2><span class="num">1</span>Percorso</h2>
-  <div class="hint"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>
-  Trascina i punti per correggerli, clic destro per toglierli.</div>
-  <div class="row"><input type="text" id="q" placeholder="Cerca località (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="sec" style="flex:0 0 60px" onclick="search()">Vai</button></div>
-  <div class="row"><button class="sec" onclick="undo()">&#8630; Annulla</button><button class="sec" onclick="clearAll()">Ricomincia</button></div>
-  <div class="stats"><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
-  <svg id="prof" viewBox="0 0 340 110" preserveAspectRatio="none"></svg>
- </div>
- <div class="card"><h2><span class="num">2</span>Dettagli</h2>
-  <div class="hint">Si compilano da soli quando il percorso &egrave; pronto: puoi modificarli.</div>
-  <label>Nome della prova</label><input type="text" id="name" placeholder="es. Pedavena - Croce d'Aune">
-  <label>Localit&agrave;</label><input type="text" id="city" placeholder="es. Pedavena (BL)">
-  <label>Tratto</label><input type="text" id="sub" placeholder="es. SP473 Via Croce d'Aune">
-  <label>Lunghezza ufficiale in metri (facoltativa: la partenza viene ricalcolata a ritroso dall'arrivo)</label><input type="number" id="len" placeholder="es. 7785">
-  <label>Prove gi&agrave; create (per modificarle)</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash;</option></select>
-  <label>Cartella Assetto Corsa</label><div style="display:flex;gap:6px"><input type="text" id="acdir" style="flex:1" placeholder="...\steamapps\common\assettocorsa"><button type="button" onclick="saveAc()">Salva</button></div><div id="acst" style="font-size:12px;margin-top:3px"></div>
- </div>
- <div class="card"><h2><span class="num">3</span>Crea</h2>
-  <button class="big" id="go" onclick="build()">&#9873; Crea pista e installa in AC</button>
-  <div id="prog" style="display:none">
+ :root{color-scheme:dark;--bg:#171a1f;--panel:#20242b;--card:#272c34;--well:#1b1f25;--line:#3b424d;--txt:#e9ecf0;--mut:#aab3be;--acc:#f5b400;--blue:#3d7be0;--red:#e8413a;--green:#2ecc71}
+ *{box-sizing:border-box} html,body{margin:0;height:100%}
+ body{display:grid;grid-template-columns:clamp(360px,31vw,410px) minmax(0,1fr);height:100vh;height:100dvh;font:14px/1.45 'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--txt)}
+ #side{overflow:auto;background:var(--panel);border-right:1px solid var(--line)}
+ #mapbox{position:relative;min-width:0;min-height:0} #map{position:absolute;inset:0;background:var(--well)}
+ #tip{position:absolute;z-index:500;top:14px;left:60px;right:60px;margin:auto;width:fit-content;padding:9px 16px;border-radius:20px;background:#171a1fee;border:1px solid var(--acc);font-weight:600;text-align:center;pointer-events:none}
+ body[data-mode=stage] :is(.m-zone,.m-fixed),body[data-mode=zone] :is(.m-stage,.m-fixed),body[data-mode=fixed] :is(.m-stage,.m-zone,.m-free),[hidden]{display:none!important}
+ header{display:flex;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#2a2f38,#1e2228)}
+ header h1{margin:0;font-size:18px;line-height:1.25} header h1 b{color:var(--acc)} header p{margin:3px 0 0;font-size:13px;color:var(--mut)}
+ .card{margin:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+ .open{margin:12px 12px 0;padding:0 2px}
+ .card h2{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:9px}
+ .num{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:50%;background:var(--acc);color:#111;font-size:13px;font-weight:700}
+ .hint{margin:10px 0 0;font-size:13px;color:var(--mut)} .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;border:1px solid #fff8}
+ .edit{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--acc);background:var(--well);border-radius:0 7px 7px 0;font-size:13px}
+ .f{display:block;font-size:13px;color:var(--mut);margin:11px 0 4px}
+ input[type=text],input[type=number],select{width:100%;min-width:0;padding:8px 10px;border-radius:7px;border:1px solid #4a525f;background:var(--bg);color:#fff;font:inherit}
+ input::placeholder{color:#7f8995}
+ button{padding:9px 13px;border:0;border-radius:7px;background:#414955;color:#fff;font:600 13.5px 'Segoe UI',Arial,sans-serif;cursor:pointer}
+ button:hover{filter:brightness(1.14)} button:disabled{opacity:.45;cursor:default;filter:none}
+ button.big{width:100%;padding:13px;font-size:15.5px;background:var(--acc);color:#111} button.stop{background:#b92f29;width:100%;margin-top:10px}
+ :is(button,input,select,summary,a,#log):focus-visible,.seg input:focus-visible+span,.leaflet-container :focus-visible{outline:2px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px var(--acc)}
+ .seg{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:9px} .seg label{flex:1;position:relative;cursor:pointer}
+ .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .seg span{display:block;padding:8px 6px;border-radius:6px;text-align:center;font-weight:600;color:var(--mut)}
+ .seg label:hover span{color:#fff} .seg input:checked+span{background:var(--acc);color:#111}
+ .row{display:flex;gap:8px;margin-top:10px} .row>*{flex:1} .row>.fix{flex:0 0 auto}
+ .act{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:0 10px;align-items:center;padding:10px 12px 10px 26px;background:var(--panel);border-block:1px solid var(--line)} .act .big{flex:1} .act .res{flex:0 0 100%;margin-top:8px}
+ .stats{display:flex;gap:6px;margin-top:10px} .stat{flex:1;background:var(--well);border-radius:7px;padding:7px 6px;text-align:center} .stat b{display:block;font-size:17px;color:#fff} .stat span{font-size:12.5px;color:var(--mut)}
+ #prof{position:relative;height:104px;margin-top:8px;background:var(--well);border-radius:7px;overflow:hidden} #prof svg{width:calc(100% - 52px);height:100%;margin-left:52px;display:block} #prof span{position:absolute;left:7px;font-size:12.5px;color:var(--mut)} #pHi{top:13px} #pLo{bottom:3px}
+ .bar{height:10px;background:var(--well);border-radius:6px;overflow:hidden;margin-top:12px} .bar div{height:100%;width:0;background:var(--acc);transition:width .6s}
+ .now{display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600} .now time{margin-left:auto;font-variant-numeric:tabular-nums}
+ .phases{margin-top:8px;font-size:13px} .ph{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)} .ph.on{color:#fff} .ph.ok{color:#6fdd9b}
+ .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #5a6370} .spin,.ph.on i{border-color:#fff3;border-top-color:var(--acc);animation:sp .8s linear infinite}
+ .ph.ok i{border:solid #6fdd9b;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
+ @keyframes sp{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.spin,.ph.on i{animation-duration:4s}}
+ details+details{margin-top:12px} .res+details{margin-top:12px} summary{cursor:pointer;font-size:13px;color:var(--mut)}
+ #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.4 Consolas,monospace;background:#0f1114;color:#a9e6a9;border-radius:7px;padding:9px;margin-top:7px;max-height:240px;overflow:auto}
+ .res{margin-top:12px;font-size:13.5px;padding:11px;border-radius:7px} .res.ok{background:#1f3a2a;color:#c4f5d6} .res.err{background:#4a2020;color:#ffd0d0;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:6px;margin-bottom:9px} .res p{margin:5px 0 0} .card .res{margin-top:0}
+ footer{padding:2px 16px 18px;font-size:12.5px;color:var(--mut)} a{color:var(--acc)}
+ .leaflet-container{font-size:12.5px} .leaflet-container .leaflet-control-attribution{font-size:12.5px} .leaflet-control-layers label{font-size:13px}
+ .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 6px #000}
+ @media(max-width:799px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(0,44fr)} #side{border-right:0;border-bottom:2px solid var(--acc)} header{padding:9px 14px} header img{width:34px;height:34px} header h1{font-size:17px}}
+</style></head><body data-mode="stage">
+<main id="side">
+ <header><img src="/logo.svg" width="46" height="46" alt=""><div><h1>Creatore <b>PS</b> per Assetto Corsa</h1><p>Prove e zone open world su strade vere</p></div></header>
+ <div class="open"><label class="f" for="stages">Riprendi una pista gi&agrave; creata</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash; nuova &mdash;</option></select></div>
+ <section class="card"><h2><span class="num">1</span><span id="t1">Percorso</span></h2>
+  <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova da A a B</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
+  <p class="edit" id="editing" hidden></p>
+  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>Trascina i punti per correggerli, clic destro per toglierli.</p>
+  <p class="hint m-zone"><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
+  <p class="hint m-fixed">Pista fatta a mano (es. circuito su ghiaccio): posizione e forma restano quelle del suo file. Qui puoi cambiare i testi e ricrearla.</p>
+  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button></div>
+  <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
+  <div class="row"><button class="m-free" onclick="undo()">Annulla</button><button onclick="clearAll()">Ricomincia</button></div>
+  <div class="stats m-stage"><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
+  <div class="stats m-zone"><div class="stat"><b id="zSide">&ndash;</b><span>lato</span></div><div class="stat"><b id="zArea">&ndash;</b><span>area</span></div></div>
+  <p class="hint m-zone" id="zEst"></p>
+  <div class="m-stage"><div id="prof" hidden><svg viewBox="0 0 340 110" preserveAspectRatio="none" role="img" aria-label="Profilo altimetrico"><path id="pPath" fill="#f5b40033" stroke="#f5b400" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><span id="pHi"></span><span id="pLo"></span></div></div>
+ </section>
+ <section class="card"><h2><span class="num">2</span>Dettagli</h2>
+  <p class="hint m-free" style="margin-top:0">Si compilano da soli: puoi modificarli.</p>
+  <label class="f" for="name" id="lName"></label><input type="text" id="name">
+  <label class="f" for="city">Localit&agrave;</label><input type="text" id="city" placeholder="es. Pedavena (BL)">
+  <label class="f" for="sub" id="lSub"></label><input type="text" id="sub">
+  <div class="m-stage"><label class="f" for="len">Lunghezza ufficiale in metri (facoltativa: la partenza viene ricalcolata a ritroso dall'arrivo)</label><input type="number" id="len" min="1" placeholder="es. 7785"></div>
+ </section>
+ <div class="act"><span class="num">3</span><button class="big" id="go" onclick="build()"></button><div class="res err" id="say" role="alert" hidden></div></div>
+ <section class="card">
+  <div id="prog" hidden>
    <div class="bar"><div id="barf"></div></div>
-   <div class="hint" style="margin-top:6px"><span class="spin" id="spin"></span> <span id="phase">Avvio...</span> &middot; <span id="elapsed">0:00</span></div>
+   <div class="now"><span class="spin"></span><span id="phase">Avvio...</span><time id="elapsed">0:00</time></div>
+   <p class="hint" id="zinfo" hidden></p>
    <div class="phases" id="phases"></div>
-   <button class="stop" id="stop" onclick="stopJob()">&#9632; Ferma</button>
+   <button class="stop" id="stop" onclick="stopJob()">Ferma</button>
   </div>
-  <div class="res" id="res"></div>
-  <details><summary>Dettagli tecnici (registro)</summary><div id="log"></div></details>
- </div>
-</div>
-<div id="map"></div>
+  <div class="res" id="res" role="status" hidden></div>
+  <details><summary>Dettagli tecnici (registro)</summary><div id="log" tabindex="0"></div></details>
+  <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" onclick="saveAc()">Salva</button></div></details>
+ </section>
+ <footer>Strade da OpenStreetMap, quote TINITALY<br>&copy; Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a></footer>
+</main>
+<div id="mapbox"><div id="map"></div><div id="tip" aria-live="polite"></div></div>
 <script>
-const map=L.map('map').setView([45.95,11.9],10);
+const ZONE_KM=__ZONE_KM__;      // sides offered for a zone, from the server
+const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const num=(v,d=0)=>(+v).toLocaleString('it-IT',{minimumFractionDigits:d,maximumFractionDigits:d}), km=m=>num(m/1000,m%1000?1:0);
+const api=async(url,body)=>(await fetch(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)})).json();
+const map=L.map('map',{doubleClickZoom:false}).setView([45.95,11.9],10);      // a double click would put two points
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
 const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri World Imagery'});
 const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'OpenTopoMap'});
 L.control.layers({'Mappa':osm,'Satellite':sat,'Topografica':topo}).addTo(map);
-let pts=[],markers=[],line=null,geom=[],editId=null,job=null,t0=0,timer=null;
-let touched={name:false,city:false,sub:false},descTimer=null,profTimer=null;
-['name','city','sub'].forEach(id=>document.getElementById(id).addEventListener('input',()=>touched[id]=true));
-const icon=c=>L.divIcon({className:'',html:`<div style="width:18px;height:18px;border-radius:50%;background:${c};border:3px solid #fff;box-shadow:0 0 6px #000"></div>`,iconSize:[18,18],iconAnchor:[9,9]});
+
+// ---- what is being drawn: every mode keeps its own points, texts, undo steps and stage being edited
+const FIELDS=['name','city','sub','len'], layer=L.layerGroup().addTo(map);
+const blank=()=>({pts:[],size:(ZONE_KM.includes(3)?3:ZONE_KM[0])*1000,hist:[],edit:null,form:{},touched:{},described:''});
+const state={stage:blank(),zone:blank(),fixed:blank()};
+const TXT={stage:{t1:'Percorso',name:'Nome della prova',ph:"es. Pedavena - Croce d'Aune",sub:'Tratto',sph:"es. SP473 Via Croce d'Aune",go:'Crea la prova e installa in AC',other:'una prova nuova'},
+           zone:{t1:'Zona',name:'Nome della zona',ph:'es. Maser open world',sub:'Sottotitolo',sph:'es. Colli Asolani',go:'Crea la zona e installa in AC',other:'una zona nuova'},
+           fixed:{t1:'Pista',name:'Nome della pista',ph:'',sub:'Sottotitolo',sph:'',go:'Ricrea la pista e installa in AC',other:'una pista nuova'}};
+let mode='stage', S=state.stage, seq=0, descTimer=null, profTimer=null, job=null;      // seq: answers to older requests are ignored
+FIELDS.forEach(id=>$(id).addEventListener('input',()=>{S.touched[id]=true;}));
+document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>setMode(r.value)));
+
+function setMode(m){ FIELDS.forEach(id=>{S.form[id]=$(id).value;}); show(m); view(); }
+function show(m){
+  mode=m; S=state[m]; const t=TXT[m]; document.body.dataset.mode=m;
+  document.querySelectorAll('input[name=mode]').forEach(r=>{r.checked=r.value==m;});
+  FIELDS.forEach(id=>{$(id).value=S.form[id]||'';});
+  $('t1').textContent=t.t1; $('lName').textContent=t.name; $('name').placeholder=t.ph; $('lSub').textContent=t.sub; $('sub').placeholder=t.sph; $('go').textContent=t.go;
+  $('editing').hidden=!S.edit; $('stages').value=S.edit?S.edit.id:'';
+  if(S.edit) $('editing').innerHTML=`Stai modificando <b>${esc(S.edit.name)}</b>. Se cambi il nome diventa ${t.other}.`;
+  redraw();
+}
+function change(f){ S.hist.push(JSON.stringify([S.pts,S.size])); f(); redraw(); }
+function undo(){ if(!S.hist.length) return; [S.pts,S.size]=JSON.parse(S.hist.pop()); redraw(); }
+function clearAll(){ state[mode]=blank(); show(mode=='fixed'?'stage':mode); }
+function say(t){ $('say').textContent=t; $('say').hidden=!t; }
+
+function marker(p,color,title,fixed){ return L.marker(p,{draggable:!fixed,icon:L.divIcon({className:'',html:`<div class="pin" style="background:${color}"></div>`,iconSize:[18,18],iconAnchor:[9,9]})}).bindTooltip(title).addTo(layer); }
+function square(p){ const a=S.size/2/110574, o=S.size/2/(111320*Math.cos(p[0]*Math.PI/180)); return L.latLngBounds([p[0]-a,p[1]-o],[p[0]+a,p[1]+o]); }
 function redraw(){
-  markers.forEach(m=>map.removeLayer(m)); markers=[];
-  pts.forEach((p,i)=>{
-    const c=i==0?'#2ecc71':(i==pts.length-1&&pts.length>1?'#e8413a':'#3d7be0');
-    const m=L.marker(p,{draggable:true,icon:icon(c)}).addTo(map);
-    m.bindTooltip(i==0?'Partenza':(i==pts.length-1?'Arrivo':'Passaggio '+i));
-    m.on('dragend',e=>{const ll=e.target.getLatLng();pts[i]=[ll.lat,ll.lng];redraw();});
-    m.on('contextmenu',()=>{pts.splice(i,1);redraw();});
-    markers.push(m);
-  });
-  route();
+  const my=++seq; clearTimeout(descTimer); clearTimeout(profTimer); layer.clearLayers(); say(''); const P=S.pts;
+  $('tip').textContent={stage:['Fai clic sulla strada da cui parte la prova',"Ora fai clic sull'arrivo"][P.length],zone:P.length?'':"Fai clic dove deve partire l'auto"}[mode]||''; $('tip').hidden=!$('tip').textContent;
+  if(mode=='stage'){
+    P.forEach((p,i)=>{ const last=i==P.length-1&&i>0;
+      const m=marker(p,i==0?'#2ecc71':(last?'#e8413a':'#3d7be0'),i==0?'Partenza':(last?'Arrivo':'Passaggio '+i));
+      m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{P[i]=[q.lat,q.lng];});}); m.on('contextmenu',()=>change(()=>{P.splice(i,1);})); });
+    route(my);
+  }else if(P.length){
+    const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#f5b400',weight:3,fillOpacity:.1,interactive:false}).addTo(layer):null;
+    const m=marker(P[0],'#2ecc71',box?"Punto di partenza dell'auto":'Centro della pista',!box);
+    if(box){ m.on('drag',e=>{const q=e.target.getLatLng(); box.setBounds(square([q.lat,q.lng]));}); m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{S.pts=[[q.lat,q.lng]];});});
+      m.on('contextmenu',()=>change(()=>{S.pts=[];})); describe(my,300); }
+  }
+  if(mode=='zone') zoneInfo();
 }
-map.on('click',e=>{pts.push([e.latlng.lat,e.latlng.lng]);redraw();});
-function undo(){pts.pop();redraw();}
-function clearAll(){pts=[];editId=null;touched={name:false,city:false,sub:false};['name','city','sub','len'].forEach(i=>document.getElementById(i).value='');document.getElementById('stages').value='';redraw();}
-function setStats(l,g,m){document.getElementById('sLen').textContent=l;document.getElementById('sGain').textContent=g;document.getElementById('sMax').textContent=m;}
-async function route(){
-  if(line){map.removeLayer(line);line=null;} document.getElementById('prof').innerHTML='';
-  if(pts.length<2){setStats('\u2013','\u2013','\u2013');return;}
+function view(){      // bring what is drawn into view
+  if(!S.pts.length) return; const b=mode=='zone'?square(S.pts[0]):L.latLngBounds(S.pts);
+  map.fitBounds(b,{padding:[50,50],maxZoom:16}); }
+function viewZone(){ const b=square(S.pts[0]), p=map.latLngToContainerPoint(b.getNorthEast()).x-map.latLngToContainerPoint(b.getSouthWest()).x; if(p<150||!map.getBounds().contains(b)) view(); }
+map.on('click',e=>{ const p=[e.latlng.lat,e.latlng.lng];
+  if(mode=='stage') change(()=>{S.pts.push(p);}); else if(mode=='zone'){ change(()=>{S.pts=[p];}); viewZone(); } });
+
+// ---- zone: side, area
+function zoneInfo(){
+  const L_=ZONE_KM.map(k=>Math.round(k*1000)); if(!L_.includes(S.size)) L_.push(S.size);      // a zone made by hand may have another side
+  $('sizes').innerHTML=L_.sort((a,b)=>a-b).map(m=>`<label><input type="radio" name="size" value="${m}"${m==S.size?' checked':''}><span>${km(m)} km</span></label>`).join('');
+  $('zSide').textContent=km(S.size)+' km'; $('zArea').textContent=num(S.size*S.size/1e6,S.size%1000?1:0)+'\u00a0km\u00b2';
+  $('zEst').textContent=`Stima: creazione pi\u00f9 pesante di una prova. Su ${$('zArea').textContent} vengono costruite tutte le strade, con case e alberi: servono pi\u00f9 tempo, memoria e spazio su disco. Pi\u00f9 il lato \u00e8 piccolo, pi\u00f9 \u00e8 leggera.`;
+}
+$('sizes').addEventListener('change',e=>{ const v=+e.target.value; change(()=>{S.size=v;}); if(S.pts.length) viewZone(); document.querySelector('#sizes input:checked').focus(); });
+
+// ---- stage: route and profile
+function setStats(l,g,m){ $('sLen').textContent=l; $('sGain').textContent=g; $('sMax').textContent=m; }
+async function route(my){
+  $('prof').hidden=true; const P=S.pts; if(P.length<2){ setStats('\u2013','\u2013','\u2013'); return; }
   setStats('...','...','...');
-  const c=pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';');
   try{
-    const r=await (await fetch('/api/route?c='+encodeURIComponent(c))).json(); const g=r.routes[0];
-    geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
-    line=L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95}).addTo(map);
-    setStats((g.distance/1000).toFixed(2)+' km','...','...');
-    describe(); clearTimeout(profTimer); profTimer=setTimeout(()=>profile(g.distance),900);
-  }catch(e){setStats('errore','','');}
+    const r=await api('/api/route?c='+encodeURIComponent(P.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';'))); if(my!==seq) return;
+    const g=r.routes[0], geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
+    L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95,interactive:false}).addTo(layer); setStats(num(g.distance/1000,2)+' km','...','...');
+    describe(my,1200,geom[Math.floor(geom.length/2)]); profTimer=setTimeout(()=>profile(my,geom),900);
+  }catch(e){ if(my===seq){ setStats('\u2013','\u2013','\u2013'); say('Percorso non trovato: sposta i punti su una strada, o riprova tra poco.'); } }
 }
-async function profile(dist){
+async function profile(my,geom){
   // ~120 samples along the route
-  const cum=[0]; for(let i=1;i<geom.length;i++){cum.push(cum[i-1]+map.distance(geom[i-1],geom[i]));}
-  const n=120, tot=cum[cum.length-1], sm=[];
-  for(let k=0;k<n;k++){const d=tot*k/(n-1); let i=cum.findIndex(v=>v>=d); if(i<1)i=1; const t=(d-cum[i-1])/Math.max(cum[i]-cum[i-1],1e-6);
+  const cum=[0]; for(let i=1;i<geom.length;i++) cum.push(cum[i-1]+map.distance(geom[i-1],geom[i]));
+  const n=120, tot=cum[cum.length-1], sm=[], len=num(tot/1000,2)+' km'; if(tot<1) return setStats(len,'\u2013','\u2013');
+  for(let k=0;k<n;k++){const d=tot*k/(n-1); let i=cum.findIndex(v=>v>=d); if(i<0)i=cum.length-1; if(i<1)i=1; const t=(d-cum[i-1])/Math.max(cum[i]-cum[i-1],1e-6);
     sm.push([geom[i-1][0]+(geom[i][0]-geom[i-1][0])*t, geom[i-1][1]+(geom[i][1]-geom[i-1][1])*t]);}
-  const r=await (await fetch('/api/elev',{method:'POST',body:JSON.stringify(sm)})).json(); if(!r.h) return;
-  const h=r.h, mn=Math.min(...h), mx=Math.max(...h), step=tot/(n-1);
+  let h=null; try{ h=(await api('/api/elev',sm)).h; }catch(e){} if(my!==seq) return; if(!h) return setStats(len,'\u2013','\u2013');
+  const mn=Math.min(...h), mx=Math.max(...h), step=tot/(n-1);
   let gain=0,gmax=0; for(let i=1;i<n;i++){const dh=h[i]-h[i-1]; if(dh>0)gain+=dh; if(i>2){const g=Math.abs((h[i]-h[i-3])/(3*step))*100; gmax=Math.max(gmax,g);}}
-  setStats((tot/1000).toFixed(2)+' km','+'+Math.round(gain)+' m',gmax.toFixed(0)+' %');
-  const X=i=>i/(n-1)*340, Y=v=>100-(v-mn)/Math.max(mx-mn,1)*88;
-  let d='M0,110 '+h.map((v,i)=>'L'+X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ')+' L340,110 Z';
-  document.getElementById('prof').innerHTML=`<path d="${d}" fill="#f5b40033" stroke="#f5b400" stroke-width="1.5"/><text x="4" y="12" fill="#9aa3ae" font-size="10">${Math.round(mx)} m</text><text x="4" y="106" fill="#9aa3ae" font-size="10">${Math.round(mn)} m</text>`;
+  setStats(len,'+'+num(gain)+' m',num(gmax)+' %');
+  $('pPath').setAttribute('d','M0,112 '+h.map((v,i)=>'L'+(i/(n-1)*340).toFixed(1)+','+(100-(v-mn)/Math.max(mx-mn,1)*76).toFixed(1)).join(' ')+' L340,112 Z');
+  $('pHi').textContent=num(mx)+' m'; $('pLo').textContent=num(mn)+' m'; $('prof').hidden=false;
 }
-function describe(){ clearTimeout(descTimer); descTimer=setTimeout(async()=>{
-  const mid=geom.length?geom[Math.floor(geom.length/2)]:null;
-  const r=await (await fetch('/api/describe?p='+encodeURIComponent(JSON.stringify(pts))+(mid?'&m='+encodeURIComponent(JSON.stringify(mid)):''))).json(); if(r.error) return;
-  if(!touched.name&&r.name) document.getElementById('name').value=r.name;
-  if(!touched.city&&r.city) document.getElementById('city').value=r.city;
-  if(!touched.sub&&r.subtitle) document.getElementById('sub').value=r.subtitle; },1200); }
-async function search(){ const q=document.getElementById('q').value; if(!q) return;
-  const r=await (await fetch('/api/search?q='+encodeURIComponent(q))).json(); if(r.length) map.setView([+r[0].lat,+r[0].lon],14); }
-const PH=[['dati','Scarico strade, case e boschi (OSM)'],['dtm','Scarico le quote (DTM 10 m)'],['far','Scarico il rilievo all\'orizzonte'],['sat','Immagine satellitare'],
-          ['route','Calcolo il tracciato'],['terrain','Terreno'],['houses','Case'],['trees','Alberi e vigneti'],['built','Salvataggio pista'],['check','Controllo qualit\u00e0'],['cover','Copertina'],['inst','Installazione in AC']];
-function progress(log){
-  const has=s=>log.indexOf(s)>=0; let p=2, cur='dati';
-  const m=[...log.matchAll(/OSM (\d+)\/(\d+)/g)].pop(); if(m){p=2+8*m[1]/m[2];}
-  if(has('tinitaly')){p=12;cur='dtm';}
-  const f=[...log.matchAll(/far dem (\d+)\/6561/g)].pop(); if(f){p=15+25*f[1]/6561;cur='far';}
-  if(has('far dem ')&&has('far: cached')||/far dem [\d.]+ [\d.]+/.test(log)){p=40;cur='sat';}
-  if(has('s2 mosaic')||has('s2: cached')){p=45;cur='route';}
-  if(has('route total')){p=52;cur='terrain';} if(has('terrain points')){p=62;cur='houses';}
-  if(has('buildings ')){p=70;cur='trees';} if(has('vine rows')){p=85;cur='built';}
-  if(has('track built')){p=90;cur='check';} if(has('@@FASE copertina')){p=94;cur='cover';} if(has('@@FASE installazione')){p=96;cur='inst';} if(has('installed ->')){p=100;cur='';}
-  const ci=PH.findIndex(x=>x[0]==cur);
-  document.getElementById('phases').innerHTML=PH.map((x,i)=>`<div class="ph ${i<ci||cur==''?'ok':(i==ci?'on':'')}">${i<ci||cur==''?'&#10004;':(i==ci?'<span class="spin"></span>':'&#9675;')} ${x[1]}</div>`).join('');
-  document.getElementById('barf').style.width=p+'%'; document.getElementById('phase').textContent=ci>=0?PH[ci][1]:'Fatto';
+function describe(my,wait,mid){
+  const key=JSON.stringify(S.pts); if(S.described==key||['name','city','sub'].every(k=>S.touched[k])) return;
+  descTimer=setTimeout(async()=>{ let r; try{ r=await api('/api/describe?p='+encodeURIComponent(key)+(mid?'&m='+encodeURIComponent(JSON.stringify(mid)):'')); }catch(e){return;} if(my!==seq||r.error) return;
+    S.described=key; [['name',r.name],['city',r.city],['sub',r.subtitle]].forEach(([k,v])=>{ if(!S.touched[k]&&v!==undefined) $(k).value=v; }); },wait); }
+async function search(){ const q=$('q').value.trim(); if(!q) return; say('');
+  try{ const r=await api('/api/search?q='+encodeURIComponent(q)); if(r.length) map.setView([+r[0].lat,+r[0].lon],14); else say('Localit\u00e0 non trovata: '+q); }catch(e){ say('La ricerca non risponde: riprova tra poco.'); } }
+
+// ---- build
+const DATA=3, PH=[      // name, share of the bar, line of the log that ends it (the first three are downloaded side by side)
+  ['Strade, case e boschi (OpenStreetMap)',14,/^osm: (cached|.*going on)/m],['Quote del terreno (DTM 10 m)',6,/^tinitaly/m],['Rilievo all\'orizzonte',8,/^far(:| dem)/m],['Immagini satellitari',8,/^(data ready|@@FASE costruzione)/m],
+  ['Tracciato',8,/^(route total|zone: )/m],['Terreno',14,/^terrain (points|\d+ tris)/m],['Case',8,/^buildings \d/m],['Alberi e vigneti',8,/^vine rows/m],['Strade, arredi e salvataggio',12,/^track built/m],
+  ['Controllo qualit\u00e0',8,/^@@FASE copertina/m],['Copertina',3,/^@@FASE installazione/m],['Installazione in AC',3,/^installed ->/m]];
+const ZLINE=/zone: ([\d.]+) x ([\d.]+) m, ([\d.]+) km of roads, main road ([\d.]+) km/;
+function zoneText(line){ const m=(line||'').match(ZLINE); return m?`Zona di ${km(m[1])} \u00d7 ${km(m[2])}\u00a0km: ${num(m[3],1)}\u00a0km di strade, strada principale ${num(m[4],1)}\u00a0km`:''; }
+function progress(log,zone){
+  const o=[...log.matchAll(/OSM (\d+)\/(\d+)/g)].pop(), part=o?o[1]/o[2]:0; let later=false, p=0; const done=[];
+  for(let i=PH.length-1;i>=0;i--){ done[i]=later||PH[i][2].test(log)||(i==0&&part==1); if(i>=DATA&&done[i]) later=true; }
+  PH.forEach((x,i)=>{ if(done[i]) p+=x[1]; }); if(!done[0]) p+=PH[0][1]*part;
+  const cur=done.indexOf(false), name=i=>i==4&&zone?'Scelta delle strade della zona':PH[i][0];
+  $('phases').innerHTML=PH.map((x,i)=>`<div class="ph ${done[i]?'ok':(i==cur||i<DATA?'on':'')}"><i></i>${name(i)}</div>`).join('');
+  $('barf').style.width=Math.max(p,2)+'%'; $('phase').textContent=cur>=0?name(cur):'Fatto';
 }
 async function build(){
-  const name=document.getElementById('name').value.trim();
-  if(pts.length<2){alert('Metti almeno partenza e arrivo');return;} if(!name){alert('Dai un nome alla prova');return;}
-  const body={name,city:document.getElementById('city').value.trim(),subtitle:document.getElementById('sub').value.trim(),length:+document.getElementById('len').value||null,points:pts,edit_id:editId};
-  document.getElementById('go').disabled=true; document.getElementById('res').className='res';
-  const r=await (await fetch('/api/build',{method:'POST',body:JSON.stringify(body)})).json(); job=r.id; attach(r.name);
+  const v=id=>$(id).value.trim(); say('');
+  if(mode=='stage'&&S.pts.length<2) return say('Metti sulla mappa almeno la partenza e l\'arrivo.');
+  if(mode=='zone'&&!S.pts.length) return say('Fai clic sulla mappa per scegliere il centro della zona.');
+  if(!v('name')){ $('name').focus(); return say('Scrivi il nome qui sopra, al punto 2.'); }
+  const body={type:mode=='fixed'?S.edit.type:(mode=='zone'?'zone':''),name:v('name'),city:v('city'),subtitle:v('sub'),points:S.pts,edit_id:S.edit?S.edit.id:null};
+  if(mode=='zone') body.size_m=S.size; if(mode=='stage') body.length=+$('len').value||null;
+  $('go').disabled=true; let r; try{ r=await api('/api/build',body); }catch(e){ r={error:'Il programma non risponde: controlla che la sua finestra sia aperta.'}; }
+  if(r.error){ $('go').disabled=false; return say(r.error); }
+  attach(r.id,r.name); $('prog').scrollIntoView({block:'nearest',behavior:'smooth'});
 }
-function attach(rname){
-  const r={name:rname}; document.getElementById('go').disabled=true;
-  document.getElementById('prog').style.display='block'; document.getElementById('stop').disabled=false; t0=Date.now();
-  timer=setInterval(()=>{const s=Math.round((Date.now()-t0)/1000);document.getElementById('elapsed').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');},1000);
-  const poll=setInterval(async()=>{
-    const s=await (await fetch('/api/log?id='+job)).json(); const lg=document.getElementById('log');
-    lg.textContent=s.log; lg.scrollTop=lg.scrollHeight; progress(s.log);
-    if(!s.running){clearInterval(poll);clearInterval(timer);document.getElementById('go').disabled=false;document.getElementById('stop').disabled=true;document.getElementById('spin').style.display='none';
-      const res=document.getElementById('res');
-      if(s.stopped){res.className='res err';res.textContent='Fermato.';}
-      else if(s.ok){res.className='res ok';const rep=(s.log.match(/^.*km, elevation.*$/m)||[''])[0];
-        const w=(s.log.match(/WARNING/g)||[]).length, sid=job.replace(/_\d+$/,'');
-        const rd=k=>{const m=s.log.match(new RegExp('^'+k+'.*?(\\d+) interruptions.*?(\\d+) steps','m')); return m?[+m[1],+m[2]]:null;}, a=rd('course'), b=rd('side roads, middle');
-        const txt=(n,x)=>x?`${n}: ${x[0]+x[1]?x[0]+' interruzioni, '+x[1]+' scalini':'nessuna interruzione, nessuno scalino'}<br>`:'';
-        res.innerHTML=`<img src="/api/cover?id=${sid}&t=${Date.now()}" style="width:100%;border-radius:8px;margin-bottom:8px" onerror="this.remove()">&#10004; <b>${r.name}</b> installata: in Content Manager cerca &laquo;${r.name}&raquo;.<br>${rep}<br>${txt('Strada della prova',a)}${txt('Strade laterali',b)}${w?w+' punti da controllare (vedi registro)':''}`;}
-      else{res.className='res err';res.textContent='Errore: apri "Dettagli tecnici" per il messaggio.';}
-      loadList();}
-  },1500);
+function attach(id,name){
+  job=id; $('go').disabled=true; $('stop').disabled=false; $('prog').hidden=false; $('res').hidden=true; $('zinfo').hidden=true; progress('',false);
+  const t0=1000*id.match(/_(\d+)$/)[1], tick=()=>{const s=Math.max(0,Math.round((Date.now()-t0)/1000)); $('elapsed').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}, timer=setInterval(tick,1000); tick();
+  let miss=0; (async function poll(){
+    let s; try{ s=await api('/api/log?id='+encodeURIComponent(id)); }catch(e){ if(++miss==3) say('Il programma non risponde: controlla che la sua finestra sia aperta.'); return setTimeout(poll,3000); }
+    if(miss>=3) say(''); miss=0;
+    const lg=$('log'), end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<40, zone=s.type=='zone', z=zoneText(s.zone);
+    lg.textContent=s.log; if(end) lg.scrollTop=lg.scrollHeight; progress(s.log,zone); $('zinfo').textContent=z; $('zinfo').hidden=!z;
+    if(s.running) return setTimeout(poll,1500);
+    clearInterval(timer); $('go').disabled=false; $('prog').hidden=true; result(s,id.replace(/_\d+$/,''),name,zone,z); loadList();
+  })();
 }
-async function stopJob(){ if(!job) return; if(!confirm('Fermare la creazione?')) return; await fetch('/api/stop?id='+job); }
-async function loadList(){ const r=await (await fetch('/api/stages')).json(); const s=document.getElementById('stages');
-  s.innerHTML='<option value="">&mdash;</option>'+r.map(x=>`<option value="${x.id}">${x.name}</option>`).join(''); }
-async function loadStage(id){ if(!id) return; const c=await (await fetch('/api/stage?id='+id)).json();
-  pts=[...c.waypoints,c.finish]; editId=c.id;
-  document.getElementById('name').value=c.name; document.getElementById('city').value=c.city||''; document.getElementById('sub').value=c.subtitle||'';
-  document.getElementById('len').value=c.start?'':(c.length||''); touched={name:true,city:true,sub:true};
-  redraw(); map.fitBounds(L.latLngBounds(pts),{padding:[60,60]}); }
-async function loadAc(){ const r=await (await fetch('/api/config')).json(); document.getElementById('acdir').value=r.ac_root||'';
- const st=document.getElementById('acst'); st.textContent=r.ac_root?'Trovata: le prove vengono installate qui':'Non trovata: scrivi il percorso della cartella di Assetto Corsa'; st.style.color=r.ac_root?'#7c7':'#f66'; }
-async function saveAc(){ const r=await (await fetch('/api/config',{method:'POST',body:JSON.stringify({ac_root:document.getElementById('acdir').value})})).json();
- if(r.error){ const st=document.getElementById('acst'); st.textContent=r.error; st.style.color='#f66'; } else loadAc(); }
-loadAc();
-loadList();
-(async()=>{ const r=await (await fetch('/api/jobs')).json(); if(r.length){ job=r[0]; attach(job.replace(/_\d+$/,'')); } })();
-</script></body></html>'''
+function reason(log){      // the last line of the script that failed, not the traceback make_stage adds after it
+  const k=log.lastIndexOf('Traceback (most recent call last):'); if(k>0&&log.indexOf('CalledProcessError',k)>0) log=log.slice(0,k);
+  return (log.split('\n').filter(l=>l.trim()&&!l.startsWith('@@')).pop()||'').slice(0,300); }
+function result(s,sid,name,zone,z){
+  const res=$('res'); res.hidden=false; res.className='res '+(s.ok&&!s.stopped?'ok':'err');
+  if(s.stopped){ res.textContent='Creazione fermata.'; return; }
+  if(!s.ok){ res.innerHTML=`<b>Creazione non riuscita.</b><p>${esc(reason(s.log))}</p><p>Il registro completo \u00e8 in \u00abDettagli tecnici\u00bb.</p>`; return; }
+  const n=(v,one,many)=>v==1?'1 '+one:v+' '+many;
+  const road=(k,label)=>{ const m=s.log.match(new RegExp('^'+k+'.*?(\\d+) interruptions.*?(\\d+) steps','m')); if(!m) return ''; const a=+m[1], b=+m[2]; return `<p>${label}: ${a+b?n(a,'interruzione','interruzioni')+', '+n(b,'scalino','scalini'):'nessuna interruzione, nessuno scalino'}</p>`; };
+  const e=s.log.match(/: ([\d.]+) km, elevation (-?\d+) -> (-?\d+) m.*max grade ([\d.]+)%/), w=(s.log.match(/^WARNING/gm)||[]).length;
+  res.innerHTML=`<img src="/api/cover?id=${sid}&t=${Date.now()}" alt="Copertina" onerror="this.remove()"><b>${esc(name)}</b> \u00e8 installata: in Content Manager cerca \u00ab${esc(name)}\u00bb.`+(z?`<p>${z}</p>`:'')
+    +(e?`<p>${zone?'Lungo la strada principale: ':`Lunghezza ${num(e[1],2)}\u00a0km, `}quota da ${e[2]} a ${e[3]}\u00a0m, pendenza massima ${num(e[4],1)}%</p>`:'')
+    +road('course',zone?'Strada principale':'Strada della prova')+road('side roads, middle',zone?'Tutte le altre strade':'Strade laterali')+(w?`<p>${n(w,'punto','punti')} da controllare (vedi registro)</p>`:'');
+}
+async function stopJob(){ if(!job||!confirm('Fermare la creazione?')) return; $('stop').disabled=true; await api('/api/stop?id='+encodeURIComponent(job)); }
 
+// ---- existing stages, settings
+async function loadList(){ const r=await api('/api/stages'), g=[['Prove da A a B',x=>!x.type],['Zone open world',x=>x.type=='zone'],['Altre piste',x=>x.type&&x.type!='zone']];
+  $('stages').innerHTML='<option value="">&mdash; nuova &mdash;</option>'+g.map(([t,f])=>{ const l=r.filter(f); return l.length?`<optgroup label="${t}">`+l.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.type=='zone'&&x.size_m?' ('+km(x.size_m)+' km)':(x.type=='ice'?' (ghiaccio)':'')}</option>`).join('')+'</optgroup>':''; }).join('');
+  $('stages').value=S.edit?S.edit.id:''; }
+async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api/stage?id='+encodeURIComponent(id)); if(!c.id) return say('Non riesco ad aprire questa pista.');
+  const m=c.type=='zone'?'zone':(c.type?'fixed':'stage'), n=state[m]=blank();
+  n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
+  n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
+async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#6fdd9b':'#ff8a84'; if(!ok) $('acbox').open=true; }
+async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#ff8a84'; } else loadAc(); }
+function fromLink(){      // links: #zona=lat,lon,km  or  #prova=lat,lon;lat,lon;...
+  const m=decodeURIComponent(location.hash).match(/^#(zona|prova)=(.+)$/); if(!m) return; const P=m[2].split(';').map(q=>q.split(',').map(Number)); if(!P.every(p=>p.length>1&&p.every(isFinite))) return;
+  const k=m[1]=='zona'?'zone':'stage', n=state[k]=blank(); n.pts=k=='zone'?[P[0].slice(0,2)]:P.map(p=>p.slice(0,2)); if(k=='zone'&&ZONE_KM.includes(P[0][2])) n.size=P[0][2]*1000; setMode(k); }
+show('stage'); fromLink(); window.addEventListener('hashchange',fromLink); loadAc(); loadList();
+(async()=>{ const r=await api('/api/jobs'); if(r.length) attach(r[0].id,r[0].name); })();
+</script></body></html>'''
 
 def slug(s):
     s = s.lower()
@@ -204,14 +284,84 @@ def slug(s):
     return re.sub(r'[^a-z0-9]+', '_', s).strip('_')[:40] or 'stage'
 
 
+def stage_path(sid):
+    return os.path.join(STAGES, re.sub(r'[^\w\-]', '', str(sid)) + '.json')
+
+
+def read_stage(sid):
+    """stage file as a dict; None = not there, or not a stage (e.g. the pads of a stage)"""
+    try:
+        with open(stage_path(sid), encoding='utf8') as f: c = json.load(f)
+        return c if 'id' in c and 'name' in c else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def auto_text(name, sub, size_m=None):
+    """description written by the page (one written by hand is never touched)"""
+    what = 'Tracciato da OpenStreetMap' if size_m is None else 'Zona libera di %g x %g km, strade da OpenStreetMap' % (size_m / 1000, size_m / 1000)
+    return '%s%s. %s, quote DTM TINITALY 10 m.' % (name, ' - ' + sub if sub else '', what)
+
+
+def check_request(d, old):
+    """what is missing in a build request, in Italian; '' = fine"""
+    pt = lambda p: isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) and abs(p[0]) <= 90 and abs(p[1]) <= 180
+    kind, pts = d.get('type') or '', d.get('points') or []
+    if not str(d.get('name') or '').strip(): return 'Manca il nome.'
+    if kind not in ('', 'zone'): return '' if old else 'Questo tipo di pista non si crea da qui.'
+    if not all(pt(p) for p in pts): return 'Punti non validi.'
+    if kind == 'zone':
+        if len(pts) != 1: return 'Manca il centro della zona.'
+        if d.get('size_m') not in [round(k * 1000) for k in ZONE_KM] + [(old or {}).get('size_m') or 0]: return 'Lato della zona non valido.'
+    elif len(pts) < 2: return 'Servono almeno partenza e arrivo.'
+    return ''
+
+
+def make_cfg(d, sid, old):
+    """stage file from what the page sends; old = the file being edited: every key that the page does not set stays as it is"""
+    name, sub, city = d['name'].strip(), (d.get('subtitle') or '').strip(), (d.get('city') or '').strip()
+    kind, pts, size = d.get('type') or '', d.get('points') or [], d.get('size_m') if d.get('type') == 'zone' else None
+    if old:
+        cfg = dict(old, id=sid, name=name, subtitle=sub or city, city=city)
+        if old.get('banner') in (None, old['name'].upper()): cfg['banner'] = name.upper()
+        if old.get('description') in [None] + [auto_text(old['name'], s, old.get('size_m')) for s in (old.get('subtitle'), '')]: cfg['description'] = auto_text(name, sub, size)
+    else:
+        cfg = {'id': sid, 'name': name, 'banner': name.upper(), 'subtitle': sub or city, 'description': auto_text(name, sub, size), 'city': city, 'country': 'Italy',
+               'year': time.localtime().tm_year, 'tags': ['free roam', 'open world', 'Italy', 'tarmac'] if kind == 'zone' else ['A2B', 'point to point', 'Italy', 'tarmac']}
+    if kind == 'zone':
+        if not old or old.get('size_m') != size or 'margin_m' not in old: cfg['margin_m'] = size // 2 + 700
+        cfg.update(type='zone', center=pts[0], size_m=size, waypoints=[pts[0]], finish=pts[0])
+    elif kind == '':
+        cfg['finish'] = pts[-1]
+        if not old: cfg['margin_m'] = 1500
+        cfg['waypoints'] = pts[:-1]
+        if d.get('length'):
+            cfg['length'] = float(d['length']); cfg.pop('start', None)
+        elif not old or 'start' not in old or old['waypoints'][:1] != pts[:1]:       # a start set by hand stays until the first point is moved
+            cfg['start'] = pts[0]; cfg.pop('length', None)
+    return cfg                              # any other type (ice): made by hand, only the texts change
+
+
+def drop_data(sid, old, cfg):
+    """new points or a new size: the downloaded data (and the box in meta.json) are those of the old area"""
+    keys = ('waypoints', 'finish') + (('center', 'size_m') if cfg.get('type') == 'zone' else ())
+    if all(old.get(k) == cfg.get(k) for k in keys): return
+    for f in ('meta.json', 'osm_all.json', 'tinitaly.npz', 'far.npz', 's2_mosaic.jpg', 'far_photo.jpg', 'canopy.npz'):
+        fp = os.path.join(ROOT, 'data', 'stages', sid, f)
+        if os.path.exists(fp): os.remove(fp)
+
+
 def run_job(jid, cfg_path):
-    logp = os.path.join(LOGS, jid + '.txt')
-    with open(logp, 'w', encoding='utf8') as lf:
-        p = subprocess.Popen(py_cmd('make_stage.py', cfg_path), stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
-                             env=dict(os.environ, PYTHONUNBUFFERED='1'))
-        JOBS[jid]['proc'] = p
-        p.wait()
-    JOBS[jid]['running'] = False; JOBS[jid]['ok'] = p.returncode == 0
+    j = JOBS[jid]; logp = os.path.join(LOGS, jid + '.txt')
+    try:
+        with open(logp, 'w', encoding='utf8') as lf:
+            p = j['proc'] = subprocess.Popen(py_cmd('make_stage.py', cfg_path), stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
+                                             env=dict(os.environ, PYTHONUNBUFFERED='1'))
+            j['ok'] = p.wait() == 0
+        if not j['ok']:
+            with open(logp, 'a', encoding='utf8') as lf: lf.write('\n@@FINE\n')       # stopped or failed: a later run of this app must not take it for a build still going
+    finally:
+        j['running'] = False
 
 
 class H(BaseHTTPRequestHandler):
@@ -224,7 +374,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path == '/':
-            return self.send(200, HTML, 'text/html; charset=utf-8')
+            return self.send(200, HTML.replace('__ZONE_KM__', json.dumps(ZONE_KM)), 'text/html; charset=utf-8')
         if u.path == '/logo.svg':
             return self.send(200, open(os.path.join(APP, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
         if u.path == '/api/config':
@@ -265,6 +415,10 @@ class H(BaseHTTPRequestHandler):
                     return ''
             out = {}
             try:
+                if len(pts) == 1:              # centre of a zone
+                    a0 = rev(pts[0][0], pts[0][1], 14); ad = a0.get('address', {}); prov = ad.get('ISO3166-2-lvl6', '').replace('IT-', '')
+                    comune = ad.get('city') or ad.get('town') or town(a0)
+                    return self.send(200, json.dumps({'name': town(a0) + ' open world', 'city': '%s (%s)' % (comune, prov) if prov else comune} if town(a0) else {'error': 'no place here'}, ensure_ascii=False))
                 a0 = rev(pts[0][0], pts[0][1], 14); a1 = rev(pts[-1][0], pts[-1][1], 14)
                 st = town(a0); fi = landmark(*pts[-1]) or town(a1)
                 if fi == st:   # same village: use the hamlets
@@ -282,36 +436,39 @@ class H(BaseHTTPRequestHandler):
         if u.path == '/api/stop':
             jid = q['id'][0]; j = JOBS.get(jid)
             if j and j.get('proc') and j['running']:
+                j['stopped'] = True            # before the kill: the page may ask in between
                 subprocess.call(['taskkill', '/T', '/F', '/PID', str(j['proc'].pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                j['stopped'] = True
             return self.send(200, '{}')
         if u.path == '/api/jobs':
             out = []
             for f in sorted(os.listdir(LOGS), key=lambda f: -os.path.getmtime(os.path.join(LOGS, f)))[:5]:
                 lp = os.path.join(LOGS, f); log = open(lp, encoding='utf8', errors='replace').read()
-                if 'installed ->' not in log and 'Traceback' not in log and time.time() - os.path.getmtime(lp) < 600:
-                    out.append(f[:-4])
+                run = JOBS[f[:-4]]['running'] if f[:-4] in JOBS else not re.search('installed ->|Traceback|@@FINE', log) and time.time() - os.path.getmtime(lp) < 600
+                if run: out.append({'id': f[:-4], 'name': (read_stage(re.sub(r'_\d+$', '', f[:-4])) or {}).get('name', f[:-4])})
             return self.send(200, json.dumps(out))
         if u.path == '/api/stages':
             out = []
             for f in sorted(os.listdir(STAGES)):
-                if f.endswith('.json'):
-                    c = json.load(open(os.path.join(STAGES, f), encoding='utf8')); out.append({'id': c['id'], 'name': c['name']})
+                c = read_stage(f[:-5]) if f.endswith('.json') else None
+                if c: out.append({'id': c['id'], 'name': c['name'], 'type': c.get('type', ''), 'size_m': c.get('size_m')})
             return self.send(200, json.dumps(out))
         if u.path == '/api/stage':
-            return self.send(200, open(os.path.join(STAGES, slug(q['id'][0]) + '.json'), encoding='utf8').read())
+            c = read_stage(q['id'][0])
+            return self.send(200 if c else 404, json.dumps(c or {}))
         if u.path == '/api/cover':
-            fp = os.path.join(ROOT, 'build', 'tracks', slug(q['id'][0]), 'ui', 'preview.png')
+            fp = os.path.join(ROOT, 'build', 'tracks', re.sub(r'[^\w\-]', '', q['id'][0]), 'ui', 'preview.png')
             return self.send(200, open(fp, 'rb').read(), 'image/png') if os.path.exists(fp) else self.send(404, '{}')
         if u.path == '/api/log':
             jid = q['id'][0]; j = JOBS.get(jid, {})
             lp = os.path.join(LOGS, jid + '.txt')
-            try: log = open(lp, encoding='utf8', errors='replace').read()[-12000:]
+            try: log = open(lp, encoding='utf8', errors='replace').read()
             except Exception: log = ''
             if not j and os.path.exists(lp):   # job started by a previous run of this app: infer its state from the log
-                done = 'installed ->' in log; failed = 'Traceback' in log or 'Error' in log
+                done = 'installed ->' in log; failed = 'Traceback' in log or 'Error' in log or '@@FINE' in log
                 j = {'running': not done and not failed and time.time() - os.path.getmtime(lp) < 600, 'ok': done}
-            return self.send(200, json.dumps({'log': log, 'running': j.get('running', False), 'ok': j.get('ok', False), 'stopped': j.get('stopped', False)}))
+            z = re.search(r'^zone: .*', log, re.M)             # printed early: the log sent is only the end of it
+            return self.send(200, json.dumps({'log': log[-60000:], 'running': j.get('running', False), 'ok': j.get('ok', False), 'stopped': j.get('stopped', False),
+                                              'type': (read_stage(re.sub(r'_\d+$', '', jid)) or {}).get('type', ''), 'zone': z.group(0) if z else ''}))
         self.send(404, '{}')
 
     def do_POST(self):
@@ -335,44 +492,37 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps({'error': str(e)}))
         if self.path != '/api/build': return self.send(404, '{}')
         d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        pts = d['points']; sid = slug(d['name'])
-        if d.get('edit_id') != sid:            # a new stage never overwrites an existing one
+        old = read_stage(d['edit_id']) if d.get('edit_id') else None
+        if old and (old.get('type') or '') != (d.get('type') or ''): old = None       # another kind of track is a new one
+        err = check_request(d, old)
+        if err: return self.send(200, json.dumps({'error': err}))
+        sid = slug(d['name'])
+        if old and (d['name'].strip() == old['name'] or sid == old['id']): sid = old['id']      # the id may come from another name (povo = Trento - Povo)
+        else:                                  # a new stage never overwrites an existing one
             base, k = sid, 2
-            while os.path.exists(os.path.join(STAGES, sid + '.json')): sid = '%s_%d' % (base, k); k += 1
-        cfg = {'id': sid, 'name': d['name'], 'banner': d['name'].upper(), 'subtitle': d.get('subtitle') or d.get('city', ''),
-               'description': '%s%s. Tracciato da OpenStreetMap, quote DTM TINITALY 10 m.' % (d['name'], (' - ' + d['subtitle']) if d.get('subtitle') else ''),
-               'city': d.get('city', ''), 'country': 'Italy', 'year': time.localtime().tm_year,
-               'tags': ['A2B', 'point to point', 'Italy', 'tarmac'], 'finish': pts[-1], 'margin_m': 1500}
-        if d.get('length'):
-            cfg['waypoints'] = pts[:-1]; cfg['length'] = float(d['length'])
-        else:
-            cfg['waypoints'] = pts[:-1]; cfg['start'] = pts[0]
-        old = os.path.join(STAGES, sid + '.json')
-        if os.path.exists(old):   # keep hand-made extras (pads, widths, ...)
-            prev = json.load(open(old, encoding='utf8'))
-            for k in ('pads', 'widths', 'approach', 'beyond', 'start_offset', 'min_radius', 'guardrails'):
-                if k in prev and k not in cfg: cfg[k] = prev[k]
-            # new points -> data must be re-downloaded if the area changed
-            meta = os.path.join(ROOT, 'data', 'stages', sid, 'meta.json')
-            if prev.get('finish') != cfg['finish'] or prev.get('waypoints') != cfg['waypoints']:
-                if os.path.exists(meta): os.remove(meta)
-                for f in ('osm_all.json', 'tinitaly.npz', 'far.npz', 's2_mosaic.jpg', 'far_photo.jpg', 'canopy.npz'):
-                    fp = os.path.join(ROOT, 'data', 'stages', sid, f)
-                    if os.path.exists(fp): os.remove(fp)
-        json.dump(cfg, open(old, 'w', encoding='utf8'), indent=2, ensure_ascii=False)
+            while os.path.exists(stage_path(sid)): sid = '%s_%d' % (base, k); k += 1
+        if any(j['running'] and re.sub(r'_\d+$', '', i) == sid for i, j in JOBS.items()): return self.send(200, json.dumps({'error': 'Questa pista \u00e8 gi\u00e0 in creazione.'}))
+        cfg = make_cfg(d, sid, old); txt = json.dumps(cfg, indent=2, ensure_ascii=False)
+        if old and sid == old['id']: drop_data(sid, old, cfg)
+        with open(stage_path(sid), 'w', encoding='utf8') as f: f.write(txt)
         jid = sid + '_%d' % int(time.time())
         JOBS[jid] = {'running': True, 'ok': False}
-        threading.Thread(target=run_job, args=(jid, old), daemon=True).start()
-        self.send(200, json.dumps({'id': jid, 'name': d['name'], 'stage': sid}))
+        threading.Thread(target=run_job, args=(jid, stage_path(sid)), daemon=True).start()
+        self.send(200, json.dumps({'id': jid, 'name': cfg['name'], 'stage': sid}))
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != 'nt'          # on Windows it would let a second copy listen on the same port
 
 
 def main():
+    browse = (lambda: None) if os.environ.get('ACSB_NO_BROWSER') == '1' else (lambda: webbrowser.open(URL))
     try:
-        srv = ThreadingHTTPServer(('127.0.0.1', 8765), H)
+        srv = Server(('127.0.0.1', PORT), H)
     except OSError:      # already running: just open the page
-        webbrowser.open('http://127.0.0.1:8765'); return
-    print('Creatore PS: http://127.0.0.1:8765  (chiudi questa finestra per fermarlo)')
-    threading.Timer(1.0, lambda: webbrowser.open('http://127.0.0.1:8765')).start()
+        print('Creatore PS: gi\u00e0 aperto su %s' % URL); browse(); return
+    print('Creatore PS: %s  (chiudi questa finestra per fermarlo)' % URL, flush=True)
+    threading.Timer(1.0, browse).start()
     srv.serve_forever()
 
 
