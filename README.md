@@ -113,7 +113,8 @@ check the installer are in [Privacy, security and terms](https://andreadebortoli
 - Trees: pictures of 3D-scanned models by [Poly Haven](https://polyhaven.com), CC0; the crowns of the broadleaved trees are put together
   from their leaves by `tools/make_tree_atlas.py`
 - App map: Leaflet (BSD 2-Clause); satellite view Sentinel-2 cloudless (above); OpenTopoMap (CC-BY-SA,
-  data OpenStreetMap and SRTM); search and routes by Nominatim and OSRM on OpenStreetMap data; preview heights by Open Topo Data
+  data OpenStreetMap and SRTM); search and routes by Nominatim and OSRM on OpenStreetMap data; preview heights by Open Topo Data from EU-DEM
+  (© European Union, Copernicus Land Monitoring Service, European Environment Agency)
 - Ground textures: ambientCG (CC0). Font: Archivo, The Archivo Project Authors (SIL Open Font License 1.1, `docs/fonts/OFL.txt`)
 - Libraries: NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD or similar), Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle
   (MIT or similar), Requests (Apache 2.0)
