@@ -19,7 +19,7 @@ ASSETS = {            # slot -> ambientCG asset id (all CC0)
     'rock': 'Rock030',
 }
 CACHE = os.path.join(WORK, 'data', 'textures')
-UA = {'User-Agent': 'ac-track-builder/1.0'}
+UA = {'User-Agent': 'ACStageBuilder/1.2'}
 _mem = {}
 
 

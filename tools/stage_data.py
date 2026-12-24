@@ -4,11 +4,10 @@ usage: python tools/stage_data.py stages/<id>.json"""
 import threading
 import sys, os, json, math, time, io, glob
 import numpy as np, requests
-import xml.etree.ElementTree as ET
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
-UA = {'User-Agent': 'ac-track-builder/1.0'}
+UA = {'User-Agent': 'ACStageBuilder/1.2'}          # the services ask for a name of its own
 
 
 _NET = threading.local()
@@ -35,33 +34,22 @@ def bbox_of(cfg, margin_m):
 POI_KEYS = ('highway', 'natural', 'power', 'amenity', 'man_made')        # tagged points kept for street furniture and trees
 
 
-def _osm_box(box, nodes, ways, poi, depth=0):
-    """download one bbox; split in four when the API says it is too big"""
+OVERPASS = 'https://overpass-api.de/api/interpreter'          # made for reading; the API of openstreetmap.org is only for editing the map
+
+
+def overpass(query, timeout=180):
+    """answer of an Overpass query (its elements); waits and tries again while the server is busy"""
     for attempt in range(6):
         try:
-            r = net_get('https://api.openstreetmap.org/api/0.6/map', params={'bbox': ','.join('%.6f' % v for v in box)}, headers=UA, timeout=180)
-        except Exception as e:
-            print('  retry (%s)' % e, flush=True); time.sleep(5 * (attempt + 1)); continue
-        if r.status_code == 200 and r.content.lstrip().startswith(b'<'):
-            break
-        if r.status_code == 400 and depth < 4:          # "You requested too many nodes"
-            lo0, la0, lo1, la1 = box; lom, lam = (lo0 + lo1) / 2, (la0 + la1) / 2
-            for b in ((lo0, la0, lom, lam), (lom, la0, lo1, lam), (lo0, lam, lom, la1), (lom, lam, lo1, la1)):
-                _osm_box(b, nodes, ways, poi, depth + 1)
-            return
-        print('  OSM %d: %s - retry' % (r.status_code, r.text[:80].strip()), flush=True)
-        time.sleep(10 * (attempt + 1))
-    else:
-        raise SystemExit('OSM API non risponde per il riquadro %s' % (box,))
-    root = ET.fromstring(r.content)
-    for n in root.iter('node'):
-        nodes[n.get('id')] = (float(n.get('lat')), float(n.get('lon')))
-        tags = {t.get('k'): t.get('v') for t in n.iter('tag')}
-        if any(k in tags for k in POI_KEYS): poi[n.get('id')] = tags
-    for w in root.iter('way'):
-        tags = {t.get('k'): t.get('v') for t in w.iter('tag')}
-        if 'highway' in tags or 'building' in tags or 'landuse' in tags or 'natural' in tags or 'barrier' in tags or 'power' in tags:
-            ways[w.get('id')] = {'nodes': [int(nd.get('ref')) for nd in w.iter('nd')], 'tags': tags}
+            r = requests.post(OVERPASS, data={'data': '[out:json][timeout:%d][maxsize:1073741824];%s' % (timeout, query)}, headers=UA, timeout=timeout + 30)
+            if r.status_code == 200:
+                d = r.json()
+                if 'error' not in d.get('remark', ''): return d['elements']
+                err = d['remark'][:100]
+            else: err = 'HTTP %d' % r.status_code
+        except (requests.RequestException, ValueError) as e: err = str(e)[:100]
+        if attempt < 5: print('  OSM: %s - retry' % err, flush=True); time.sleep(10 * (attempt + 1))
+    raise SystemExit('Overpass (OpenStreetMap) non risponde: %s' % err)
 
 
 def fetch_osm(D, bb):
@@ -70,16 +58,24 @@ def fetch_osm(D, bb):
         with open(out) as f:
             if 'poi' in json.load(f): print('osm: cached'); return
         print('osm: file of an older version (no signs, lamps, barriers), downloading again')
-    la0, la1, lo0, lo1 = bb; step = 0.02
-    nodes = {}; ways = {}; poi = {}
-    tiles = [(lo, la, min(lo + step, lo1), min(la + step, la1)) for la in np.arange(la0, la1, step) for lo in np.arange(lo0, lo1, step)]
-    for k, box in enumerate(tiles):
-        try: _osm_box([float(v) for v in box], nodes, ways, poi)
+    la0, la1, lo0, lo1 = bb; nodes = {}; ways = {}; poi = {}
+    n = max(1, math.ceil((la1 - la0) * (lo1 - lo0) / 0.006)); cuts = np.linspace(la0, la1, n + 1)          # strips of about 50 km2, one after the other
+    for k in range(n):
+        box = '%.6f,%.6f,%.6f,%.6f' % (cuts[k], lo0, cuts[k + 1], lo1)
+        q = '(%s);(._;>;);out body qt;' % ''.join(['way["%s"](%s);' % (t, box) for t in ('highway', 'building', 'landuse', 'natural', 'barrier', 'power')] + ['node["%s"](%s);' % (t, box) for t in POI_KEYS])
+        try: el = overpass(q)
         except SystemExit as e:
             if not old: raise
             print('osm: %s; going on with the file already here (no signs, lamps, barriers)' % e); return
-        print('  OSM %d/%d: %d nodi, %d elementi' % (k + 1, len(tiles), len(nodes), len(ways)), flush=True)
+        for e in el:
+            tags = e.get('tags', {})
+            if e['type'] == 'node':
+                nodes[str(e['id'])] = (e['lat'], e['lon'])
+                if any(t in tags for t in POI_KEYS): poi[str(e['id'])] = tags
+            elif e['type'] == 'way': ways[str(e['id'])] = {'nodes': e['nodes'], 'tags': tags}
+        print('  OSM %d/%d: %d nodi, %d elementi' % (k + 1, n, len(nodes), len(ways)), flush=True)
     with open(out, 'w') as f: json.dump({'nodes': nodes, 'ways': ways, 'poi': poi}, f)
+
 
 def fetch_tinitaly(D, bb):
     out = os.path.join(D, 'tinitaly.npz')

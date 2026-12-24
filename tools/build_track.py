@@ -3970,6 +3970,8 @@ Data and sources
 - Horizon relief: Copernicus DEM GLO-30, (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018,
   provided under COPERNICUS by the European Union and ESA; all rights reserved
 - Satellite image: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), CC BY-NC-SA 4.0 - non-commercial
+  (the ground and mountain pictures of this track are adapted from it: share them under the same licence, never sell them)
+  https://creativecommons.org/licenses/by-nc-sa/4.0/
 - Tree heights: Canopy Height Maps v2, Meta and World Resources Institute, CC BY 4.0 - https://registry.opendata.aws/dataforgood-fb-forestsv2/
 - AI line format: as written by OpenLaps (MIT License)
 - Ground, asphalt, gravel and rock detail: ambientCG.com (CC0) - https://ambientcg.com
