@@ -1,6 +1,6 @@
 """Builds an Assetto Corsa point-to-point stage from a config:  python tools/build_track.py stages/<id>.json
 Real geometry from OpenStreetMap, elevation from TINITALY 10 m DTM, horizon from Copernicus GLO-30 + Sentinel-2."""
-import os, sys, json, math, shutil, heapq
+import os, re, sys, json, math, shutil, heapq
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from scipy.spatial import cKDTree, Delaunay
@@ -151,7 +151,28 @@ def zone_lines():
     return out
 
 
-def zone_spine():
+def yes(t, k): return t.get(k, 'no') not in ('no', '')
+
+
+lay = road_network.layer
+
+
+def crossings(P, Q=None):
+    """where a polyline crosses itself (or another one, Q): [(segment, segment, point)]; meeting at a common end is not a crossing"""
+    P = np.asarray(P, float); R = P if Q is None else np.asarray(Q, float); out = []
+    if len(P) < 2 or len(R) < 2: return out
+    a, r = P[:-1], np.diff(P, axis=0); c, q = R[:-1], np.diff(R, axis=0); lo, hi = np.minimum(c, c + q), np.maximum(c, c + q)
+    for i in range(len(a)):
+        m = np.where((lo <= np.maximum(a[i], a[i] + r[i])).all(1) & (hi >= np.minimum(a[i], a[i] + r[i])).all(1))[0]
+        if Q is None: m = m[m > i + 1]
+        if not len(m): continue
+        D = r[i, 0] * q[m, 1] - r[i, 1] * q[m, 0]; ok = np.abs(D) > 1e-9; m, D = m[ok], D[ok]; w = c[m] - a[i]
+        t = (w[:, 0] * q[m, 1] - w[:, 1] * q[m, 0]) / D; u = (w[:, 0] * r[i, 1] - w[:, 1] * r[i, 0]) / D
+        out += [(i, int(k), a[i] + r[i] * t_) for k, t_, u_ in zip(m, t, u) if 1e-6 < t_ < 1 - 1e-6 and 1e-6 < u_ < 1 - 1e-6]
+    return out
+
+
+def zone_spine(ban=frozenset()):
     """main road of the square: from the road nearest to the centre, the two best branches that leave in opposite directions, joined
     end - centre - end. They come from one tree of shortest paths: branches with different first edges share no node, so the
     road never crosses itself. Returns (nodes, node of the centre), the longer half ahead of the start"""
@@ -169,7 +190,7 @@ def zone_spine():
             if u in done: continue
             done.add(u)
             for v, _ in G[u]:
-                if v not in ok or v in done: continue
+                if v not in ok or v in done or frozenset((u, v)) in ban: continue
                 k = cl(u, v); L = float(np.linalg.norm(XZ[v] - XZ[u])); e = d_ + L * cost.get(k, 6.0)
                 if e < dist.get(v, 1e18): dist[v] = e; prev[v] = u; first[v] = v if u == c0 else first[u]; val[v] = val[u] + L * gain.get(k, -0.3); m[v] = m[u] + L; heapq.heappush(pq, (e, v))
         def way(n):
@@ -195,7 +216,12 @@ def zone_spine():
 FINISH = tuple(CFG['finish'])
 WP = ([tuple(CFG['approach'])] if CFG.get('approach') else []) + [tuple(p) for p in CFG['waypoints']] + [FINISH] + ([tuple(CFG['beyond'])] if CFG.get('beyond') else [])
 path = []
-if ZONE: path, Z_MID = zone_spine(); WP = []
+if ZONE:
+    WP = []; _ban = set()
+    for _ in range(30):          # over a flyover and then under it: the main road stays on the bridge, the road below is one of the others
+        path, Z_MID = zone_spine(_ban); _x = crossings([node_xz(n) for n in path]); _m = path.index(Z_MID)
+        if not _x: break
+        _ban |= {frozenset(path[k:k + 2]) for k in [max(_x[0][:2], key=lambda k: (-lay(WAYS[WNAME[(path[k], path[k + 1])][2]]['tags']), abs(k - _m)))]}
 for a, b in zip(WP, WP[1:]):
     seg = shortest(nearest_node(*a), nearest_node(*b)); path += seg if not path else seg[1:]
 
@@ -436,6 +462,44 @@ def _limit(h, ds_):
     return h
 Hf = _limit(H0, ds); Hb = _limit(H0[::-1], ds[::-1])[::-1]
 H = gaussian_filter1d((Hf + Hb) / 2, 3, mode='nearest')   # Lipschitz bound is preserved by averaging + smoothing
+
+
+def fit_crossings():
+    """heights where the course meets a road without a junction. The 10 m DTM does not know the bridges, so a road and the one it flies
+    over came out at nearly the same height: the bridge is raised (long, gentle ramps) until 5 m are free below it. Where the course
+    passes twice over the same junction both passages get the same height and are level there"""
+    way = lambda i: WAYS[names0[SEG[i]][2]]['tags']
+    P = np.c_[CX, CZ]; up = np.zeros(NS); lv = []; n = 0
+    def ramp(i, flat, long):
+        x = np.clip((np.abs(S - S[i]) - flat) / max(long, 1.0), 0, 1); return 0.5 + 0.5 * np.cos(np.pi * x)
+    def raise_(i, low, room):
+        """course sample i passes over something at height low"""
+        nonlocal n
+        D = low + road_network.CLEAR + 0.2 - H[i]; BRIDGE[max(i - 4, 0):i + 6] = True; n += 1
+        if D > 0: up[:] = np.maximum(up, D * ramp(i, 8.0, min(max(D * 1.57 / 0.07, 25.0), room)))
+    for i, j, p in crossings(P):
+        a, b = max((way(k) for k in range(max(i - 2, 0), min(i + 4, NS - 1))), key=lay), max((way(k) for k in range(max(j - 2, 0), min(j + 4, NS - 1))), key=lay)
+        la, lb = lay(a), lay(b); la, lb = (min(lay(way(i)), 0), lb) if lb > 0 and la <= 0 else (la, min(lay(way(j)), 0)) if la > 0 and lb <= 0 else (la, lb)
+        if la == lb: lv.append((i, j)); continue
+        u, d = (i, j) if la > lb else (j, i); raise_(u, H[d], 0.45 * abs(S[i] - S[j]))
+    own = {names0[k][2] for k in SEG}; deck = BRIDGE & np.array([yes(way(i), 'bridge') for i in range(NS)])
+    if deck.any():
+        for w_, w in WAYS.items():
+            if w_ in own or w['tags'].get('highway') not in ROADT or yes(w['tags'], 'tunnel') and not yes(w['tags'], 'bridge') and lay(w['tags']) < -1: continue
+            q = np.array([node_xz(m) for m in w['nodes'] if m in NODES])
+            if len(q) < 2 or (q.max(0) < P[deck].min(0) - 5).any() or (q.min(0) > P[deck].max(0) + 5).any(): continue
+            for i, j, p in crossings(P, q):
+                if not deck[max(i - 3, 0):i + 5].any() or lay(w['tags']) >= max(lay(way(k)) for k in range(max(i - 3, 0), min(i + 5, NS))): continue
+                L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]; s_ = L[j] + np.linalg.norm(p - q[j]) + np.arange(-16, 17, 4.0); s_ = s_[(s_ >= 0) & (s_ <= L[-1])]
+                raise_(i, float(np.mean(dem_h(np.interp(s_, L, q[:, 0]), np.interp(s_, L, q[:, 1])))), 200.0)
+    H[:] = H + up
+    for i, j in lv:
+        h = (H[i] + H[j]) / 2
+        for k in (i, j): w = ramp(k, HW.max() + 3, 45.0); H[:] = H * (1 - w) + h * w
+    if n or lv: print('course over other roads: %d crossings, raised by up to %.1f m; passed twice on the same level: %d; max grade now %.1f%%' % (n, up.max(), len(lv), np.abs(np.diff(H) / ds).max() * 100))
+
+
+fit_crossings(); BRIDGE_D = np.convolve(BRIDGE.astype(float), np.ones(5), 'same') > 0
 print('profile: max grade %.1f%% (limit %.0f%%), max deviation from DTM %.1f m' % (
     np.abs(np.diff(H) / ds).max() * 100, MAX_GRADE * 100, np.abs(H - H_src).max()))
 print('elevation start %.0f  max %.0f  min %.0f  finish %.0f' % (H[I_START], H[I_START:I_FINISH].max(), H[I_START:I_FINISH].min(), H[I_FINISH]))
@@ -3179,7 +3243,7 @@ def ground0(X, Z):
 class _Course:
     """the course as a surface: distance from the edge of the asphalt (< 0 inside), height, sample index"""
     def __init__(self, nodes):
-        self.Q, self.S, self.H, self.HW, self.air = np.c_[CX, CZ], S, H, HW, BRIDGE | COVERED; self.lo, self.hi = self.Q.min(0) - 12, self.Q.max(0) + 12
+        self.Q, self.S, self.H, self.HW, self.air = np.c_[CX, CZ], S, H, HW, BRIDGE | COVERED; self.lay = np.array([lay(WAYS[names0[s_][2]]['tags']) for s_ in SEG]); self.lo, self.hi = self.Q.min(0) - 12, self.Q.max(0) + 12
         self.nodes = [(n, float(S[road_dist([x], [z])[1][0]])) for n, (x, z) in nodes.items()]        # OSM nodes on the course and where
         self.gr = np.gradient(H, S); self.kd = cKDTree(self.Q)
 

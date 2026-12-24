@@ -9,7 +9,7 @@
 4. Heights: the height of a point of asphalt depends only on where the point is and on its sheet, not on the road it is
    drawn for. Where roads overlap they read the same value of the same continuous function: a step cannot exist
 """
-import math, numpy as np
+import math, re, numpy as np
 from collections import defaultdict
 from scipy.ndimage import gaussian_filter1d, median_filter, minimum_filter1d
 from scipy.sparse import csr_matrix
@@ -21,6 +21,7 @@ from rays import Rays
 RANK = {c: i for i, c in enumerate(('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'motorway_link', 'trunk_link', 'primary_link',
                                     'secondary_link', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service', 'track'))}
 GRID = 2.0          # spacing of the cross-sections (1 m at the junctions)
+CLEAR = 5.0          # room from one road to the one it flies over (m)
 OVER = 0.08         # how far a road goes on under the edge of the more important one (m)
 REACH = 30.0        # a junction acts on the heights within this distance along the road
 
@@ -123,7 +124,7 @@ def _tangent(q, closed):
     return _unit(np.gradient(q, axis=0))
 
 
-def network_heights(R, links):
+def network_heights(R, links, over=((), ())):
     """one least-squares problem for the heights of all the roads together: each follows its ground smoothly, shared nodes
     have one height, roads that still overlap next to their junction stay level with each other, and where the ground
     would need a wall (two streets one above the other joined by a short link) all of them give way until the slope fits.
@@ -153,29 +154,50 @@ def network_heights(R, links):
     S = np.concatenate([r['s'] for r in R])
     base = (ii, jj, vv, bb, m); e = np.concatenate([np.arange(o, o2 - 1) for o, o2 in zip(off, off[1:])]); ds = S[e + 1] - S[e]
     gm = np.concatenate([r['gmax'] / (1 + 1.5 * r['hw'][1:] * np.maximum(r['bend'][1:], r['bend'][:-1])) for r in R]) * ds          # gentler in the bends
-    act = np.zeros(len(e), bool); sg = np.zeros(len(e))
+    act = np.zeros(len(e), bool); sg = np.zeros(len(e)); up, lw = (np.asarray(x, int) for x in over); low = np.zeros(len(up), bool)
     for it in range(12):
         ii, jj, vv, bb, m = [list(x) if isinstance(x, list) else x for x in base]
         if act.any(): add(np.c_[e[act] + 1, e[act]], [1.0, -1.0], sg[act] * gm[act], 4e3)
+        if low.any(): add(np.c_[up[low], lw[low]], [1.0, -1.0], CLEAR + 0.1, 3e3)          # a bridge leaves room for the road below
         A = csr_matrix((np.concatenate(vv), (np.concatenate(ii), np.concatenate(jj))), (m, N)); y = spsolve((A.T @ A).tocsc(), A.T @ np.concatenate(bb))
         g = y[e + 1] - y[e]; new = act | (np.abs(g) > gm * 1.02)
-        if (new == act).all(): break
-        sg = np.where(act, sg, np.sign(g)); act = new
+        l2 = low | (y[up] - y[lw] < CLEAR)
+        if (new == act).all() and (l2 == low).all(): break
+        sg = np.where(act, sg, np.sign(g)); act = new; low = l2
     for r, o, o2 in zip(R, off, off[1:]): r['y'] = y[o:o2]
     return int(act.sum()), it
+
+
+def layer(t):
+    """level of an OSM way: 0 on the ground, above it a bridge, below it a tunnel"""
+    yes = lambda k: t.get(k, 'no') not in ('no', '') and t.get(k) != 'building_passage'
+    return float(t['layer']) if re.fullmatch(r'-?\d+(\.\d+)?', t.get('layer', '')) else 1.0 if yes('bridge') else -1.0 if yes('tunnel') else 0.0
+
+
+def flyovers(R, a, b, gap, c, use):
+    """contacts (c) of roads that pass one over the other -> (upper sample, lower one) for every pair that overlaps. The deck is made
+    long enough to clear the road below with its verges"""
+    lv = np.concatenate([r['lay'] for r in R]); nc = c.max() + 1 if len(c) else 0; L = []
+    for x in (a, b):
+        hi, lo = np.full(nc, -99.0), np.full(nc, 99.0); k = use & (gap < 0); np.maximum.at(hi, c[k], lv[x[k]]); np.minimum.at(lo, c[k], lv[x[k]]); L.append(np.where(hi > 0, hi, lo))
+    k = use & (L[0][c] != L[1][c]) & (np.abs(L[0][c]) < 90) if nc else np.zeros(0, bool); up_a = L[0][c] > L[1][c] if nc else k
+    up, lw = np.where(up_a, a, b)[k], np.where(up_a, b, a)[k]; g = gap[k]; top = np.where(up_a, L[0][c], L[1][c])[k] if nc else g
+    off = np.cumsum([0] + [len(r['s']) for r in R])
+    for i in np.unique(np.where(top > 0, up, lw)[g < 2.0]): j = int(np.searchsorted(off, i, 'right')) - 1; R[j]['air'][i - off[j]] = True; R[j]['w'][i - off[j]] = 0.0
+    return up[g < 0], lw[g < 0]
 
 
 def links(R, level=1.0):
     """pairs of cross-sections on the same sheet of asphalt.
     R: list of dict(s, q, t, hw, air, nodes); -> (a, b, gap, hw sum) with global sample indices, each pair once;
-    and the pairs that touch but are on different sheets (a, b, distance / hw sum)"""
+    the pairs that touch but are on different sheets (a, b, distance / hw sum); and those one over the other (upper, lower)"""
     Q = np.concatenate([r['q'] for r in R]); hw = np.concatenate([r['hw'] for r in R]); t = np.concatenate([r['t'] for r in R])
     air = np.concatenate([r['air'] for r in R]); S = np.concatenate([r['s'] for r in R]); N = len(Q)
     sid = np.concatenate([np.full(len(r['s']), k) for k, r in enumerate(R)])
     pr = cKDTree(Q).query_pairs(2 * hw.max() + 4.0, output_type='ndarray'); a, b = np.sort(pr, 1).T; d = np.linalg.norm(Q[a] - Q[b], axis=1); lim = hw[a] + hw[b]
     ds = np.abs(S[a] - S[b]); same = sid[a] == sid[b]
     k = (d - lim < 4.0) & ~(same & (d > 0.75 * ds)); a, b, d, lim, ds, same = a[k], b[k], d[k], lim[k], ds[k], same[k]; gap = d - lim
-    if not len(a): return (a, b, gap, lim), (a, b, gap)
+    if not len(a): return (a, b, gap, lim), (a, b, gap), (a, b)
     o = np.argsort(a * N + b); a, b, d, lim, ds, same, gap = a[o], b[o], d[o], lim[o], ds[o], same[o], gap[o]; key = a * N + b
     # contacts that follow each other along both roads are one contact
     first = np.r_[True, sid[1:] != sid[:-1]]; last = np.r_[first[1:], True]; ra, rb = [], []
@@ -200,7 +222,7 @@ def links(R, level=1.0):
     touch = gap < 0; dt = np.abs(t[a] - t[b]); fly = np.zeros(nc, bool); fly[c[(air[a] | air[b]) & touch]] = True
     worst = np.zeros(nc); np.maximum.at(worst, c[touch], dt[touch]); closest = np.full(nc, 99.0); np.minimum.at(closest, c, d - 2.4)
     good |= ~fly & ((worst < level) | (closest < 0)); k = good[c]; x = ~k & touch & ~air[a] & ~air[b]
-    return (a[k], b[k], gap[k], lim[k]), (a[x], b[x], d[x] / lim[x])
+    return (a[k], b[k], gap[k], lim[k]), (a[x], b[x], d[x] / lim[x]), flyovers(R, a, b, gap, c, ~k & fly[c])
 
 
 class Heights:
@@ -358,14 +380,15 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             d, j = cKDTree(rp['p']).query(q); m = (d < 1.5) & (e >= 0.3); fi.append(np.where(m)[0]); fy.append(rp['y'][j[m]])
         for n in set(p['nodes']): at_node[n].append(len(geo))
         u = _tangent(q, closed); bend = np.abs(np.gradient(np.unwrap(np.arctan2(u[:, 1], u[:, 0])), s)); bend = gaussian_filter1d(bend, 1.0)
-        geo.append(dict(bend=bend, p=p, s=s, q=q, t=t, w=np.where(air, 0.0, 1.0), fix=(np.concatenate(fi), np.concatenate(fy)), hw=hw, air=air, closed=closed, on_course=on_course,
+        geo.append(dict(bend=bend, p=p, s=s, q=q, t=t, w=np.where(air, 0.0, 1.0), lay=np.array([layer(tag(w)) for w in p['wids']])[ei], fix=(np.concatenate(fi), np.concatenate(fy)), hw=hw, air=air, closed=closed, on_course=on_course,
                         node_s=node_s, nodes=list(zip(p['nodes'], node_s)), gmax=(0.14 if p['rank'] < 4 else 0.18 if p['rank'] < 10 else 0.25 if p['rank'] < 14 else 0.33)))
         line.append(cKDTree(q))
     if not geo: return [], []
-    cy = course.H; crs = dict(s=course.S, q=course.Q, t=cy, y=cy, w=np.full(len(cy), 1.0), fix=(np.arange(len(cy)), cy), hw=course.HW, air=course.air, closed=False, nodes=course.nodes,
+    cy = course.H; crs = dict(s=course.S, q=course.Q, t=cy, y=cy, w=np.full(len(cy), 1.0), fix=(np.arange(len(cy)), cy), hw=course.HW, air=course.air, lay=course.lay, closed=False, nodes=course.nodes,
                               gmax=9.0, bend=np.zeros(len(cy)))
-    net = [crs] + geo; lk, apart = links(net)          # (the course is road 0: its heights are given)
-    steep, its = network_heights(net, lk); crs['y'] = cy; hf = Heights(net, lk); at_node.clear()
+    net = [crs] + geo; lk, apart, over = links(net)          # (the course is road 0: its heights are given)
+    steep, its = network_heights(net, lk, over); crs['y'] = cy; hf = Heights(net, lk); at_node.clear()
+    if len(over[0]): z = hf.y[over[0]] - hf.y[over[1]]; log('roads one over the other without a junction: %d pairs of cross-sections, room below the bridge %.1f m or more' % (len(z), z.min()))
     # different sheets side by side: both get narrower, in proportion, so that a strip of ground stays between them
     A = np.concatenate([_tangent(r['q'], r['closed']) for r in net]); A = np.c_[A[:, 1], -A[:, 0]]; cap = np.full((2, len(hf.Q)), 99.0)
     i_, j_, f_ = np.r_[apart[0], apart[1]], np.r_[apart[1], apart[0]], np.r_[apart[2], apart[2]]; side = np.where(((hf.Q[j_] - hf.Q[i_]) * A[i_]).sum(1) > 0, 0, 1)
