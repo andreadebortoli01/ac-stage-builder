@@ -119,6 +119,8 @@ check the installer are in [Privacy, security and terms](https://andreadebortoli
   (MIT or similar), Requests (Apache 2.0)
 - OpenStreetMap data is read through [Overpass](https://overpass-api.de); full licence texts of the libraries: `THIRD_PARTY_LICENSES.txt` in the installed program
 - Custom Shaders Patch is optional: the tracks carry a configuration for it, not the patch itself, which is a separate project ([acstuff.club/patch](https://acstuff.club/patch/))
+- Thanks to Kunos Simulazioni for Assetto Corsa and for keeping it open to mods, and to Ilja Jusupov (x4fab) for Content Manager and
+  Custom Shaders Patch. This project is independent of all of them.
 - No Kunos content is included. With `"kunos_trees": true` in a stage the trees come from your own AC install instead: they must
   not be redistributed, so tracks built that way are for personal use only.
 
