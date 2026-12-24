@@ -54,7 +54,7 @@ the first time ("More info", then "Run anyway").
 
 ```
 pip install -r requirements.txt
-"Creatore PS.bat"                        # local map app at http://127.0.0.1:8765
+"Creatore PS.bat"                        # the map app, in its own window (ACSB_BROWSER=1: in the browser)
 ```
 
 or from the command line: `python tools/make_stage.py stages/<id>.json`.
@@ -80,7 +80,7 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 
 | file | purpose |
 |---|---|
-| `tools/stage_gui.py` | local web app: map, route and elevation preview, progress and stop |
+| `tools/stage_gui.py`, `tools/window.py` | the app: map, route and elevation preview, progress and stop, in its own window |
 | `tools/stage_data.py` | downloads OSM, TINITALY, horizon DEM, Sentinel-2, canopy heights |
 | `tools/build_track.py` | builds the track (kn5 + data + ai + ui) |
 | `tools/street.py` | signs, traffic lights, lamps, pylons (shapes and texture) |
@@ -107,6 +107,12 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
   [AssettoMapper](https://github.com/draulpozas/assettomapper)
 - Trees: pictures of 3D-scanned models by [Poly Haven](https://polyhaven.com), CC0; the crowns of the broadleaved trees are put together
   from their leaves by `tools/make_tree_atlas.py`
+- App map: Leaflet (BSD 2-Clause); satellite view Sentinel-2 cloudless (above); OpenTopoMap (CC-BY-SA,
+  data OpenStreetMap and SRTM); search and routes by Nominatim and OSRM on OpenStreetMap data; preview heights by Open Topo Data
+- Ground textures: ambientCG (CC0). Font: Archivo, The Archivo Project Authors (SIL Open Font License 1.1, `docs/fonts/OFL.txt`)
+- Libraries: NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD or similar), Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle
+  (MIT or similar), Requests (Apache 2.0)
+- OpenStreetMap data is read through [Overpass](https://overpass-api.de); full licence texts of the libraries: `THIRD_PARTY_LICENSES.txt` in the installed program
 - No Kunos content is included. With `"kunos_trees": true` in a stage the trees come from your own AC install instead: they must
   not be redistributed, so tracks built that way are for personal use only.
 

@@ -1,13 +1,16 @@
 """Map GUI to create Assetto Corsa tracks, then build & install them: a stage from A to B (click start / waypoints / finish)
 or an open-world zone (click its centre, choose the side).
-usage: python tools/stage_gui.py      (opens http://127.0.0.1:8765 in the browser)
-ACSB_PORT=<port> uses another port, ACSB_NO_BROWSER=1 does not open the browser.
+usage: python tools/stage_gui.py      (opens its own window; the browser when WebView2 or pywebview is missing)
+ACSB_PORT=<port> uses another port, ACSB_BROWSER=1 uses the browser, ACSB_NO_BROWSER=1 opens nothing (only the server on http://127.0.0.1:8765).
 Links that open the page ready to go: #zona=45.8155,11.966,3 (centre, km)  #prova=45.8095,11.9751;45.8283,11.9400"""
 import os, sys, json, math, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run, foreign_track
+import window
+from functools import lru_cache
+from stage_data import UA, overpass
 first_run()
 STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
@@ -15,84 +18,89 @@ JOBS = {}
 PORT = int(os.environ.get('ACSB_PORT') or 8765); URL = 'http://127.0.0.1:%d' % PORT
 ZONE_KM = (2, 3, 4)          # sides (km) offered for an open-world zone: add a bigger one here
 
-HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS per Assetto Corsa</title><link rel="icon" href="/logo.svg">
+HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS</title><link rel="icon" href="/logo.svg">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
- :root{color-scheme:dark;--bg:#171a1f;--panel:#20242b;--card:#272c34;--well:#1b1f25;--line:#3b424d;--txt:#e9ecf0;--mut:#aab3be;--acc:#f5b400;--blue:#3d7be0;--red:#e8413a;--green:#2ecc71}
+ /* same look as the project page (site/template.html): ink on white, road-sign yellow, Archivo */
+ @font-face{font-family:Archivo;src:url(/archivo.woff2) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+ :root{color-scheme:light;--ink:#15181b;--mut:#555d64;--bg:#fff;--soft:#eef1f2;--line:#cfd5d8;--yel:#ffd21e;--blue:#2f66c4;--red:#d8262b;--green:#1f9d55;--font:Archivo,'Segoe UI',Arial,sans-serif}
  *{box-sizing:border-box} html,body{margin:0;height:100%}
- body{display:grid;grid-template-columns:clamp(360px,31vw,410px) minmax(0,1fr);height:100vh;height:100dvh;font:14px/1.45 'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--txt)}
- #side{overflow:auto;background:var(--panel);border-right:1px solid var(--line)}
- #mapbox{position:relative;min-width:0;min-height:0} #map{position:absolute;inset:0;background:var(--well)}
- #tip{position:absolute;z-index:500;top:14px;left:60px;right:60px;margin:auto;width:fit-content;padding:9px 16px;border-radius:20px;background:#171a1fee;border:1px solid var(--acc);font-weight:600;text-align:center;pointer-events:none}
+ body{display:grid;grid-template-columns:clamp(370px,31vw,430px) minmax(0,1fr);height:100vh;height:100dvh;font:400 14.5px/1.45 var(--font);background:var(--bg);color:var(--ink)}
+ #side{overflow:auto;background:var(--bg);border-right:3px solid var(--ink)}
+ #mapbox{position:relative;min-width:0;min-height:0} #map{position:absolute;inset:0;background:var(--soft)}
+ #tip{position:absolute;z-index:500;top:14px;left:60px;right:60px;margin:auto;width:fit-content;padding:10px 18px;border-radius:4px;background:var(--yel);color:var(--ink);font-weight:700;text-align:center;pointer-events:none;box-shadow:0 4px 16px -6px #0008}
  body[data-mode=stage] :is(.m-zone,.m-fixed),body[data-mode=zone] :is(.m-stage,.m-fixed),body[data-mode=fixed] :is(.m-stage,.m-zone,.m-free),[hidden]{display:none!important}
- header{display:flex;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#2a2f38,#1e2228)}
- header h1{margin:0;font-size:18px;line-height:1.25} header h1 b{color:var(--acc)} header p{margin:3px 0 0;font-size:13px;color:var(--mut)}
- .card{margin:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
- .open{margin:12px 12px 0;padding:0 2px}
- .card h2{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:9px}
- .num{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:50%;background:var(--acc);color:#111;font-size:13px;font-weight:700}
- .hint{margin:10px 0 0;font-size:13px;color:var(--mut)} .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;border:1px solid #fff8}
- .edit{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--acc);background:var(--well);border-radius:0 7px 7px 0;font-size:13px}
- .f{display:block;font-size:13px;color:var(--mut);margin:11px 0 4px}
- input[type=text],input[type=number],select{width:100%;min-width:0;padding:8px 10px;border-radius:7px;border:1px solid #4a525f;background:var(--bg);color:#fff;font:inherit}
- input::placeholder{color:#7f8995}
- button{padding:9px 13px;border:0;border-radius:7px;background:#414955;color:#fff;font:600 13.5px 'Segoe UI',Arial,sans-serif;cursor:pointer}
- button:hover{filter:brightness(1.14)} button:disabled{opacity:.45;cursor:default;filter:none}
- button.big{width:100%;padding:13px;font-size:15.5px;background:var(--acc);color:#111} button.stop{background:#b92f29;width:100%;margin-top:10px}
- :is(button,input,select,summary,a,#log):focus-visible,.seg input:focus-visible+span,.leaflet-container :focus-visible{outline:2px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px var(--acc)}
- .seg{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:9px} .seg label{flex:1;position:relative;cursor:pointer}
- .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .seg span{display:block;padding:8px 6px;border-radius:6px;text-align:center;font-weight:600;color:var(--mut)}
- .seg label:hover span{color:#fff} .seg input:checked+span{background:var(--acc);color:#111}
- .row{display:flex;gap:8px;margin-top:10px} .row>*{flex:1} .row>.fix{flex:0 0 auto}
- .act{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:0 10px;align-items:center;padding:10px 12px 10px 26px;background:var(--panel);border-block:1px solid var(--line)} .act .big{flex:1} .act .res{flex:0 0 100%;margin-top:8px}
- .stats{display:flex;gap:6px;margin-top:10px} .stat{flex:1;background:var(--well);border-radius:7px;padding:7px 6px;text-align:center} .stat b{display:block;font-size:17px;color:#fff} .stat span{font-size:12.5px;color:var(--mut)}
- #prof{position:relative;height:104px;margin-top:8px;background:var(--well);border-radius:7px;overflow:hidden} #prof svg{width:calc(100% - 52px);height:100%;margin-left:52px;display:block} #prof span{position:absolute;left:7px;font-size:12.5px;color:var(--mut)} #pHi{top:13px} #pLo{bottom:3px}
- .bar{height:10px;background:var(--well);border-radius:6px;overflow:hidden;margin-top:12px} .bar div{height:100%;width:0;background:var(--acc);transition:width .6s}
- .now{display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600} .now time{margin-left:auto;font-variant-numeric:tabular-nums}
- .phases{margin-top:8px;font-size:13px} .ph{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)} .ph.on{color:#fff} .ph.ok{color:#6fdd9b}
- .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #5a6370} .spin,.ph.on i{border-color:#fff3;border-top-color:var(--acc);animation:sp .8s linear infinite}
- .ph.ok i{border:solid #6fdd9b;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
+ h1,h2,h3{font-stretch:112%;font-weight:800;letter-spacing:-.02em}
+ header{position:relative;display:flex;gap:14px;align-items:center;padding:14px 20px 32px;background:var(--ink);color:#fff}
+ header h1{margin:0;font-size:22px;line-height:1.05;text-wrap:balance} 
+ header svg{position:absolute;left:0;bottom:-1px;width:100%;height:24px} header .a{fill:var(--bg)} header .l{fill:none;stroke:var(--yel);stroke-width:4;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+ .card{margin:0 20px;padding:20px 0;border-top:3px solid var(--ink)} .act+.card{border-top:0}
+ .open{margin:0 20px 20px}
+ .card h2{margin:0 0 14px;font-size:20px;display:flex;align-items:center;gap:11px}
+ .hint{margin:11px 0 0;font-size:13.5px;color:var(--mut)}
+ .edit{margin:11px 0 0;padding:9px 12px;background:var(--soft);border-radius:4px;font-size:13.5px}
+ .f{display:block;font-size:13.5px;font-weight:600;color:var(--ink);margin:13px 0 5px}
+ input[type=text],input[type=number],select{width:100%;min-width:0;padding:9px 11px;border-radius:4px;border:1px solid #8b949a;background:#fff;color:var(--ink);font:inherit}
+ input::placeholder{color:#697178}
+ button{padding:9px 14px;border:1px solid #8b949a;border-radius:4px;background:#fff;color:var(--ink);font:650 14px var(--font);cursor:pointer}
+ button:hover{border-color:var(--ink);background:var(--soft)} button:disabled{opacity:.45;cursor:default}
+ button.big{width:100%;min-height:52px;padding:8px 14px;border:0;font-size:16.5px;font-weight:750;font-stretch:104%;background:var(--yel);color:var(--ink)} button.big:hover:not(:disabled){background:#ffdf5c} button.stop{background:var(--red);border-color:var(--red);color:#fff;width:100%;margin-top:12px} button.stop:hover{background:#b51c21}
+ :is(button,input,select,summary,a,#log):focus-visible,.seg input:focus-visible+span,.leaflet-container :focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--yel)}
+ .seg{display:flex;border:2px solid var(--ink);border-radius:4px;overflow:hidden} .seg label{flex:1;position:relative;cursor:pointer} .seg label+label{border-left:2px solid var(--ink)}
+ .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .seg span{display:block;padding:9px 6px;text-align:center;font-weight:650}
+ .seg label:hover span{background:var(--soft)} .seg input:checked+span{background:var(--ink);color:#fff} .seg input:focus-visible+span{outline-offset:-5px;outline-color:var(--yel);box-shadow:none}
+ .row{display:flex;gap:8px;margin-top:11px} .row>*{flex:1} .row>.fix{flex:0 0 auto}
+ .act{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:0 12px;align-items:center;padding:12px 20px;background:var(--bg);border-top:3px solid var(--ink)} .act .big{flex:1} .act .res{flex:0 0 100%;margin-top:9px}
+ .stats{display:flex;margin-top:14px;border-top:2px solid var(--ink)} .stat{flex:1;display:flex;flex-direction:column-reverse;padding:8px 0;border-bottom:1px solid var(--line)} .stat b{font-size:21px;font-weight:750;font-stretch:88%;line-height:1.2;font-variant-numeric:tabular-nums} .stat span{font-size:13px;color:var(--mut)}
+ #prof{position:relative;height:104px;margin-top:10px;overflow:hidden} #prof svg{width:calc(100% - 56px);height:100%;margin-left:56px;display:block} #prof span{position:absolute;left:0;font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums} #pHi{top:13px} #pLo{bottom:3px}
+ .bar{height:12px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:4px} .bar div{height:100%;width:0;background:var(--yel);transition:width .6s}
+ .now{display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:700} .now time{margin-left:auto;font-variant-numeric:tabular-nums}
+ .phases{margin-top:9px;font-size:13.5px} .ph{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)} .ph.on{color:var(--ink);font-weight:650} .ph.ok{color:#0d5a2d}
+ .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #aab2b7} .spin,.ph.on i{border-color:var(--line);border-top-color:var(--ink);animation:sp .8s linear infinite}
+ .ph.ok i{border:solid var(--green);border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
  @keyframes sp{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.spin,.ph.on i{animation-duration:4s}}
- .tp{margin-top:12px;padding:10px;background:var(--well);border-radius:9px} .tp h3{margin:0;font-size:14px;display:flex;justify-content:space-between;gap:8px} .tp h3 span{font-weight:400;color:var(--mut)} .tp p{margin:4px 0 0;font-size:13px;color:var(--mut)} .tp .seg{margin-top:8px} .tp .seg span{padding:6px 4px;font-size:13px}
- .tp ol{list-style:none;margin:8px 0 0;padding:0} .tp li{display:flex;align-items:center;gap:7px;padding:4px 0;border-top:1px solid var(--line)} .tp li>div{flex:1;min-width:0;line-height:1.25} .tp li b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp li small{font-size:12.5px;color:var(--mut)}
+ .tp{margin-top:14px;padding:13px;background:var(--soft);border-radius:4px} .tp h3{margin:0;font-size:15px;display:flex;justify-content:space-between;gap:8px} .tp h3 span{font-weight:400;font-stretch:100%;letter-spacing:0;color:var(--mut)} .tp p{margin:4px 0 0;font-size:13.5px;color:var(--mut)} .tp .seg{margin-top:9px;background:#fff} .tp .seg span{padding:6px 4px;font-size:13.5px}
+ .tp ol{list-style:none;margin:9px 0 0;padding:0} .tp li{display:flex;align-items:center;gap:7px;padding:5px 0;border-top:1px solid var(--line)} .tp li>div{flex:1;min-width:0;line-height:1.25} .tp li b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp li small{font-size:13px;color:var(--mut)}
  .tp li button{flex:none;width:30px;height:30px;padding:0;font-size:14px;line-height:1}
- .pn{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:2px solid #fff;color:#fff;font:700 12px/1 'Segoe UI',Arial,sans-serif;box-shadow:0 0 5px #0009}
- details+details{margin-top:12px} .res+details{margin-top:12px} summary{cursor:pointer;font-size:13px;color:var(--mut)}
- #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.4 Consolas,monospace;background:#0f1114;color:#a9e6a9;border-radius:7px;padding:9px;margin-top:7px;max-height:240px;overflow:auto}
- .res{margin-top:12px;font-size:13.5px;padding:11px;border-radius:7px} .res.ok{background:#1f3a2a;color:#c4f5d6} .res.err{background:#4a2020;color:#ffd0d0;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:6px;margin-bottom:9px} .res p{margin:5px 0 0} .card .res{margin-top:0}
- footer{padding:2px 16px 18px;font-size:12.5px;color:var(--mut)} a{color:var(--acc)}
- .leaflet-container{font-size:12.5px} .leaflet-container .leaflet-control-attribution{font-size:12.5px} .leaflet-control-layers label{font-size:13px}
- .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 6px #000}
- @media(max-width:799px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(0,44fr)} #side{border-right:0;border-bottom:2px solid var(--acc)} header{padding:9px 14px} header img{width:34px;height:34px} header h1{font-size:17px}}
+ .pn{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:2px solid #fff;color:#fff;font:750 12px/1 var(--font);box-shadow:0 0 5px #0007}
+ details+details{margin-top:13px} .res+details{margin-top:13px} summary{cursor:pointer;font-size:13.5px;color:var(--mut)}
+ #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 Consolas,monospace;background:var(--ink);color:#e6eaec;border-radius:4px;padding:11px;margin-top:8px;max-height:240px;overflow:auto}
+ .res{margin-top:13px;font-size:14px;padding:12px;border-radius:4px} .res.ok{background:#dff3e5;color:#0d5a2d} .res.err{background:#fbe3e3;color:#8c1418;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:4px;margin-bottom:10px} .res p{margin:5px 0 0} .card .res{margin-top:0}
+ footer{padding:4px 20px 22px;font-size:13px;color:var(--mut)} a{color:inherit;text-underline-offset:3px} footer button{margin-top:10px}
+ dialog{width:min(760px,92vw);max-height:86vh;padding:0;border:3px solid var(--ink);border-radius:4px;color:var(--ink);background:#fff} dialog::backdrop{background:#0b0e10a8}
+ .ch{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;background:var(--ink);color:#fff} .ch h2{margin:0;font-size:22px}
+ .cb{padding:6px 22px 22px} .cb h3{margin:20px 0 0;padding-bottom:7px;font-size:17px;border-bottom:3px solid var(--ink)} .cb dl{margin:0} .cb dl div{display:grid;grid-template-columns:200px 1fr;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)} .cb dt{font-weight:700} .cb dd{margin:0;color:var(--mut)} .cb p{margin:12px 0 0;color:var(--mut)}
+ .leaflet-container{font:12.5px/1.4 var(--font)} .leaflet-container .leaflet-control-attribution{font-size:12px} .leaflet-container a{color:var(--ink)} .leaflet-control-layers label{font-size:13.5px} .leaflet-bar a{color:var(--ink)}
+ .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 6px #000a}
+ @media(max-width:799px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(0,44fr)} #side{border-right:0;border-bottom:3px solid var(--ink)} header{padding:12px 16px 32px} header img{width:36px;height:36px} header h1{font-size:18px} .cb dl div{grid-template-columns:1fr}}
 </style></head><body data-mode="stage">
 <main id="side">
- <header><img src="/logo.svg" width="46" height="46" alt=""><div><h1>Creatore <b>PS</b> per Assetto Corsa</h1><p>Prove e zone open world su strade vere</p></div></header>
+ <header><img src="/logo.svg" width="38" height="38" alt=""><div><h1>Creatore PS</h1></div><svg viewBox="0 0 400 30" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="M0 30V22L46 17L92 20L150 9L196 14L246 5L300 12L348 6L400 11V30Z"/><path class="l" d="M0 22L46 17L92 20L150 9L196 14L246 5L300 12L348 6L400 11"/></svg></header>
  <div class="open"><label class="f" for="stages">Riprendi una pista gi&agrave; creata</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash; nuova &mdash;</option></select></div>
- <section class="card"><h2><span class="num">1</span><span id="t1">Percorso</span></h2>
+ <section class="card"><h2 id="t1">Percorso</h2>
   <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova speciale</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
   <p class="edit" id="editing" hidden></p>
-  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>tappe &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>In pista frecce gialle indicano la strada da fare; puoi girare anche nelle strade attorno.</p>
-  <p class="hint m-zone">Giri dove vuoi, senza un percorso da seguire.<br><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
+  <p class="hint m-zone">L'auto parte dalla strada pi&ugrave; vicina al punto; la zona &egrave; il quadrato attorno.</p>
   <p class="hint m-fixed">Pista fatta a mano (es. circuito su ghiaccio): posizione e forma restano quelle del suo file. Qui puoi cambiare i testi e ricrearla.</p>
-  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button><button class="fix m-free" id="qadd" onclick="search(true)" title="Aggiunge il posto trovato come punto del percorso">Aggiungi</button></div>
+  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="es. Pedavena" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button><button class="fix m-free" id="qadd" onclick="search(true)" title="Aggiunge il posto trovato come punto del percorso">Aggiungi</button></div>
   <div class="tp m-free" id="tp" hidden></div>
   <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
   <div class="row"><button class="m-free" onclick="undo()">Annulla</button><button onclick="clearAll()">Ricomincia</button></div>
-  <div class="stats m-stage"><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
+  <div class="stats m-stage" id="stS" hidden><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
   <div class="stats m-zone"><div class="stat"><b id="zSide">&ndash;</b><span>lato</span></div><div class="stat"><b id="zArea">&ndash;</b><span>area</span></div></div>
   <p class="hint m-zone" id="zEst"></p>
-  <div class="m-stage"><div id="prof" hidden><svg viewBox="0 0 340 110" preserveAspectRatio="none" role="img" aria-label="Profilo altimetrico"><path id="pPath" fill="#f5b40033" stroke="#f5b400" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><span id="pHi"></span><span id="pLo"></span></div></div>
+  <div class="m-stage"><div id="prof" hidden><svg viewBox="0 0 340 110" preserveAspectRatio="none" role="img" aria-label="Profilo altimetrico"><path id="pPath" fill="#ffd21e" stroke="#15181b" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><span id="pHi"></span><span id="pLo"></span></div></div>
  </section>
- <section class="card"><h2><span class="num">2</span>Dettagli</h2>
-  <p class="hint m-free" style="margin-top:0">Si compilano da soli: puoi modificarli.</p>
+ <section class="card"><h2>Nome</h2>
+  <p class="hint m-free" style="margin-top:0">Si compila da solo, puoi cambiarlo.</p>
   <label class="f" for="name" id="lName"></label><input type="text" id="name">
   <label class="f" for="city">Localit&agrave;</label><input type="text" id="city" placeholder="es. Pedavena (BL)">
   <label class="f" for="sub" id="lSub"></label><input type="text" id="sub">
-  <div class="m-stage"><label class="f" for="len">Lunghezza ufficiale in metri (facoltativa: la partenza viene ricalcolata a ritroso dall'arrivo)</label><input type="number" id="len" min="1" placeholder="es. 7785"></div>
+  <div class="m-stage"><label class="f" for="len">Lunghezza ufficiale in metri, facoltativa: sposta la partenza</label><input type="number" id="len" min="1" placeholder="es. 7785"></div>
  </section>
- <div class="act"><span class="num">3</span><button class="big" id="go" onclick="build()"></button><div class="res err" id="say" role="alert" hidden></div></div>
+ <div class="act"><button class="big" id="go" onclick="build()"></button><div class="res err" id="say" role="alert" hidden></div></div>
  <section class="card">
   <div id="prog" hidden>
    <div class="bar"><div id="barf"></div></div>
@@ -103,10 +111,11 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   </div>
   <div class="res" id="res" role="status" hidden></div>
   <details><summary>Dettagli tecnici (registro)</summary><div id="log" tabindex="0"></div></details>
-  <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" onclick="saveAc()">Salva</button></div></details>
+  <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" id="acpick" onclick="pickAc()" hidden>Sfoglia...</button><button class="fix" onclick="saveAc()">Salva</button></div></details>
  </section>
- <footer>Strade da OpenStreetMap, quote TINITALY<br>&copy; Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a></footer>
+ <footer>&copy; 2026 Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a><br>Strade &copy; OpenStreetMap contributors &middot; quote TINITALY, INGV<br><button type="button" onclick="$('cred').showModal()">Crediti e licenze</button></footer>
 </main>
+<dialog id="cred" aria-labelledby="credt"><div class="ch"><h2 id="credt">Crediti e licenze</h2><button type="button" onclick="$('cred').close()">Chiudi</button></div><div class="cb"><h3>Programma</h3><dl><div><dt>AC Stage Builder</dt><dd>&copy; 2026 Andrea De Bortoli. Tutti i diritti riservati.<br><a href="https://github.com/andreadebortoli01/ac-stage-builder" target="_blank" rel="noopener">github.com/andreadebortoli01/ac-stage-builder</a></dd></div></dl><h3>Dati delle piste</h3><dl><div><dt>OpenStreetMap</dt><dd>Strade, edifici, boschi e arredi. &copy; OpenStreetMap contributors, ODbL<br><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">www.openstreetmap.org/copyright</a></dd></div><div><dt>TINITALY/01</dt><dd>Quote del terreno a 10 m. INGV, CC BY 4.0<br><a href="https://tinitaly.pi.ingv.it" target="_blank" rel="noopener">tinitaly.pi.ingv.it</a></dd></div><div><dt>Copernicus DEM GLO-30</dt><dd>Montagne. &copy; DLR e.V. 2010-2014 and &copy; Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved<br><a href="https://dataspace.copernicus.eu" target="_blank" rel="noopener">dataspace.copernicus.eu</a></dd></div><div><dt>Sentinel-2 cloudless</dt><dd>Foto satellitari delle piste e della mappa. EOX IT Services GmbH, contiene dati Copernicus Sentinel modificati, CC BY-NC-SA 4.0: solo uso non commerciale<br><a href="https://s2maps.eu" target="_blank" rel="noopener">s2maps.eu</a></dd></div><div><dt>Canopy Height Maps v2</dt><dd>Altezza degli alberi. Meta e World Resources Institute, CC BY 4.0<br><a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/" target="_blank" rel="noopener">registry.opendata.aws/dataforgood-fb-forestsv2</a></dd></div><div><dt>Poly Haven</dt><dd>Modelli da cui vengono gli alberi, CC0<br><a href="https://polyhaven.com" target="_blank" rel="noopener">polyhaven.com</a></dd></div><div><dt>ambientCG</dt><dd>Asfalto, erba, terra, ghiaia e roccia, CC0<br><a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></dd></div></dl><h3>Mappa e ricerca</h3><dl><div><dt>Leaflet</dt><dd>Mappa interattiva, BSD 2-Clause<br><a href="https://leafletjs.com" target="_blank" rel="noopener">leafletjs.com</a></dd></div><div><dt>OpenTopoMap</dt><dd>Vista topografica, CC-BY-SA; dati OpenStreetMap e SRTM<br><a href="https://opentopomap.org" target="_blank" rel="noopener">opentopomap.org</a></dd></div><div><dt>Nominatim</dt><dd>Ricerca delle localit&agrave;, dati OpenStreetMap (ODbL)<br><a href="https://nominatim.org" target="_blank" rel="noopener">nominatim.org</a></dd></div><div><dt>OSRM</dt><dd>Calcolo del percorso, dati OpenStreetMap (ODbL)<br><a href="https://project-osrm.org" target="_blank" rel="noopener">project-osrm.org</a></dd></div><div><dt>Open Topo Data</dt><dd>Quote dell&#39;anteprima<br><a href="https://www.opentopodata.org" target="_blank" rel="noopener">www.opentopodata.org</a></dd></div></dl><h3>Software e carattere</h3><dl><div><dt>Python e librerie</dt><dd>NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD o simili); Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle (MIT o simili); Requests (Apache 2.0)</dd></div><div><dt>Archivo</dt><dd>Carattere. The Archivo Project Authors, SIL Open Font License 1.1<br><a href="https://github.com/Omnibus-Type/Archivo" target="_blank" rel="noopener">github.com/Omnibus-Type/Archivo</a></dd></div><div><dt>OpenLaps</dt><dd>Formato della linea AI e idee per la configurazione CSP, MIT<br><a href="https://github.com/theopenlaps/openlaps" target="_blank" rel="noopener">github.com/theopenlaps/openlaps</a></dd></div><div><dt>AssettoMapper</dt><dd>Note sul comportamento di AC e CSP<br><a href="https://github.com/draulpozas/assettomapper" target="_blank" rel="noopener">github.com/draulpozas/assettomapper</a></dd></div></dl><p>Le piste contengono foto satellitari CC BY-NC-SA: puoi condividerle, non venderle, con il file ATTRIBUTION.txt e la stessa licenza per quelle immagini. I testi completi delle licenze sono in THIRD_PARTY_LICENSES.txt, nella cartella del programma installato. Assetto Corsa &egrave; un marchio di Kunos Simulazioni: questo progetto &egrave; indipendente e non contiene suoi materiali.</p></div></dialog>
 <div id="mapbox"><div id="map"></div><div id="tip" aria-live="polite"></div></div>
 <script>
 const ZONE_KM=__ZONE_KM__;      // sides offered for a zone, from the server
@@ -114,9 +123,9 @@ const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>
 const num=(v,d=0)=>(+v).toLocaleString('it-IT',{minimumFractionDigits:d,maximumFractionDigits:d}), km=m=>num(m/1000,m%1000?1:0);
 const api=async(url,body)=>(await fetch(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)})).json();
 const map=L.map('map',{doubleClickZoom:false}).setView([45.95,11.9],10);      // a double click would put two points
-const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
-const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri World Imagery'});
-const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'OpenTopoMap'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'}).addTo(map);
+const sat=L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg',{maxZoom:19,maxNativeZoom:14,attribution:'<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0'});
+const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'Map data: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, SRTM | Map style: &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)'});
 L.control.layers({'Mappa':osm,'Satellite':sat,'Topografica':topo}).addTo(map);
 
 // ---- what is being drawn: every mode keeps its own points, texts, undo steps and stage being edited
@@ -145,7 +154,7 @@ function undo(){ if(!S.hist.length) return; [S.pts,S.size,S.tappe]=JSON.parse(S.
 function clearAll(){ state[mode]=blank(); show(mode=='fixed'?'stage':mode); }
 function say(t){ $('say').textContent=t; $('say').hidden=!t; }
 
-const GREEN='#1f9d55', BLUE='#3d7be0', RED='#d9362f';
+const GREEN='#1f9d55', BLUE='#2f66c4', RED='#d8262b';
 function marker(p,color,title,fixed,txt){ return L.marker(p,{draggable:!fixed,icon:txt?L.divIcon({className:'',html:`<div class="pn" style="background:${color}">${txt}</div>`,iconSize:[24,24],iconAnchor:[12,12]}):L.divIcon({className:'',html:`<div class="pin" style="background:${color}"></div>`,iconSize:[18,18],iconAnchor:[9,9]})}).bindTooltip(title).addTo(layer); }
 // ---- stops: start, intermediate stops and finish of a stage; optional tour of a zone
 const stops=()=>mode=='zone'?S.tappe:S.pts;
@@ -167,7 +176,7 @@ function drawStops(){
   if(z&&S.add!='stop') S.add='centre'; if(!z&&S.add!='end') S.add='mid';
   const opt=z?[['centre','Sposta il centro'],['stop','Aggiunge una tappa']]:[['mid','Tappa intermedia'],['end','Nuovo arrivo']];
   box.innerHTML=`<h3>${z?'Tappe (facoltative)':'Tappe'}<span>${l?num(l.legs.reduce((a,b)=>a+b,0)/1000,2)+' km':''}</span></h3>`
-    +(z?'<p>Un giro consigliato dentro la zona, segnato in pista da frecce gialle. Sei sempre libero di uscirne.</p>':(n<2?'':'<p>Trascina i punti sulla mappa per correggerli.</p>'))
+    +(z?'<p>Un giro consigliato, segnato in pista da frecce gialle.</p>':(n<2?'':'<p>Trascina i punti sulla mappa per correggerli.</p>'))
     +(z||n>1?`<div class="seg" role="radiogroup" aria-label="Il prossimo clic sulla mappa">${opt.map(([v,t])=>`<label><input type="radio" name="add" value="${v}"${S.add==v?' checked':''} onchange="setAdd('${v}')"><span>${t}</span></label>`).join('')}</div>`:'')
     +(n?'<ol>'+Q.map((p,i)=>{ const [c,t,nm]=stopLook(i,n); if(l&&i) at+=l.legs[i-1]; const road=l&&l.names[i]; return `<li><span class="pn" style="background:${c}">${t}</span><div><b>${esc(road||nm)}</b><small>${road?nm+' \u00b7 ':''}${l?'km '+num(at/1000,2):p[0].toFixed(4)+', '+p[1].toFixed(4)}</small></div>`
       +`<button onclick="moveStop(${i},-1)" aria-label="${nm}: sposta su"${i?'':' disabled'}>\u2191</button><button onclick="moveStop(${i},1)" aria-label="${nm}: sposta gi\u00f9"${i<n-1?'':' disabled'}>\u2193</button><button onclick="dropStop(${i})" aria-label="${nm}: togli">\u00d7</button></li>`; }).join('')+'</ol>':'');
@@ -179,8 +188,8 @@ function redraw(){
   if(mode=='stage'){
     stopPins(); route(my);
   }else if(P.length){
-    const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#f5b400',weight:3,fillOpacity:.1,interactive:false}).addTo(layer):null;
-    const m=marker(P[0],'#2ecc71',box?"Punto di partenza dell'auto":'Centro della pista',!box);
+    const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#15181b',weight:3,fillColor:'#ffd21e',fillOpacity:.22,interactive:false}).addTo(layer):null;
+    const m=marker(P[0],GREEN,box?"Punto di partenza dell'auto":'Centro della pista',!box);
     if(box){ m.on('drag',e=>{const q=e.target.getLatLng(); box.setBounds(square([q.lat,q.lng]));}); m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{S.pts=[[q.lat,q.lng]];});});
       m.on('contextmenu',()=>change(()=>{S.pts=[];S.tappe=[];})); describe(my,300); stopPins(); if(S.tappe.length>1) route(my); }
   }
@@ -198,19 +207,19 @@ function zoneInfo(){
   const L_=ZONE_KM.map(k=>Math.round(k*1000)); if(!L_.includes(S.size)) L_.push(S.size);      // a zone made by hand may have another side
   $('sizes').innerHTML=L_.sort((a,b)=>a-b).map(m=>`<label><input type="radio" name="size" value="${m}"${m==S.size?' checked':''}><span>${km(m)} km</span></label>`).join('');
   $('zSide').textContent=km(S.size)+' km'; $('zArea').textContent=num(S.size*S.size/1e6,S.size%1000?1:0)+'\u00a0km\u00b2';
-  $('zEst').textContent=`Stima: creazione pi\u00f9 pesante di una prova. Su ${$('zArea').textContent} vengono costruite tutte le strade, con case e alberi: servono pi\u00f9 tempo, memoria e spazio su disco. Pi\u00f9 il lato \u00e8 piccolo, pi\u00f9 \u00e8 leggera.`;
+  $('zEst').textContent=S.size>=4000?'Da 4 km in su servono almeno 4 GB di memoria libera.':'';
 }
 $('sizes').addEventListener('change',e=>{ const v=+e.target.value; change(()=>{S.size=v;}); if(S.pts.length) viewZone(); document.querySelector('#sizes input:checked').focus(); });
 
 // ---- stage: route and profile
-function setStats(l,g,m){ $('sLen').textContent=l; $('sGain').textContent=g; $('sMax').textContent=m; }
+function setStats(l,g,m){ $('stS').hidden=S.pts.length<2; $('sLen').textContent=l; $('sGain').textContent=g; $('sMax').textContent=m; }
 async function route(my){
   $('prof').hidden=true; const P=stops(), z=mode=='zone'; if(P.length<2){ setStats('\u2013','\u2013','\u2013'); return; }
   setStats('...','...','...');
   try{
     const r=await api('/api/route?c='+encodeURIComponent(P.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';'))); if(my!==seq) return;
     const g=r.routes[0], geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
-    L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name)}; drawStops(); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
+    L.polyline(geom,{color:'#15181b',weight:9,interactive:false}).addTo(layer); L.polyline(geom,{color:'#ffd21e',weight:5,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name)}; drawStops(); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
     describe(my,1200,geom[Math.floor(geom.length/2)]); profTimer=setTimeout(()=>profile(my,geom),900);
   }catch(e){ if(my===seq){ setStats('\u2013','\u2013','\u2013'); say('Percorso non trovato: sposta i punti su una strada, o riprova tra poco.'); } }
 }
@@ -253,7 +262,7 @@ async function build(){
   const v=id=>$(id).value.trim(); say('');
   if(mode=='stage'&&S.pts.length<2) return say('Metti sulla mappa almeno la partenza e l\'arrivo.');
   if(mode=='zone'&&!S.pts.length) return say('Fai clic sulla mappa per scegliere il centro della zona.');
-  if(!v('name')){ $('name').focus(); return say('Scrivi il nome qui sopra, al punto 2.'); }
+  if(!v('name')){ $('name').focus(); return say('Manca il nome.'); }
   const body={type:mode=='fixed'?S.edit.type:(mode=='zone'?'zone':''),name:v('name'),city:v('city'),subtitle:v('sub'),points:S.pts,edit_id:S.edit?S.edit.id:null};
   if(mode=='zone'){ body.size_m=S.size; body.tappe=S.tappe; if(S.tappe.length==1) return say('Per il giro servono almeno due tappe: aggiungine un\'altra o togli quella che c\'\u00e8.'); } if(mode=='stage') body.length=+$('len').value||null;
   $('go').disabled=true; let r; try{ r=await api('/api/build',body); }catch(e){ r={error:'Il programma non risponde: controlla che la sua finestra sia aperta.'}; }
@@ -296,8 +305,10 @@ async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api
   const m=c.type=='zone'?'zone':(c.type?'fixed':'stage'), n=state[m]=blank();
   n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; n.tappe=c.tappe||[]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
   n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
-async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#6fdd9b':'#ff8a84'; if(!ok) $('acbox').open=true; }
-async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#ff8a84'; } else loadAc(); }
+async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#0d5a2d':'#b51c21'; if(!ok) $('acbox').open=true; }
+async function pickAc(){ const p=await window.pywebview.api.pick_folder($('acdir').value); if(p){ $('acdir').value=p; saveAc(); } }
+const ownWindow=()=>{ $('acpick').hidden=false; }; if(window.pywebview&&window.pywebview.api) ownWindow(); else addEventListener('pywebviewready',ownWindow);      // only in the program's own window
+async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#b51c21'; } else loadAc(); }
 function fromLink(){      // links: #zona=lat,lon,km  or  #prova=lat,lon;lat,lon;...
   const m=decodeURIComponent(location.hash).match(/^#(zona|prova)=(.+)$/); if(!m) return; const P=m[2].split(';').map(q=>q.split(',').map(Number)); if(!P.every(p=>p.length>1&&p.every(isFinite))) return;
   const k=m[1]=='zona'?'zone':'stage', n=state[k]=blank(); n.pts=k=='zone'?[P[0].slice(0,2)]:P.map(p=>p.slice(0,2)); if(k=='zone'&&ZONE_KM.includes(P[0][2])) n.size=P[0][2]*1000; setMode(k); }
@@ -389,12 +400,36 @@ def run_job(jid, cfg_path):
     try:
         with open(logp, 'w', encoding='utf8') as lf:
             p = j['proc'] = subprocess.Popen(py_cmd('make_stage.py', cfg_path), stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
-                                             env=dict(os.environ, PYTHONUNBUFFERED='1'))
+                                             env=dict(os.environ, PYTHONUNBUFFERED='1'), creationflags=window.NO_WINDOW)
             j['ok'] = p.wait() == 0
         if not j['ok']:
             with open(logp, 'a', encoding='utf8') as lf: lf.write('\n@@FINE\n')       # stopped or failed: a later run of this app must not take it for a build still going
     finally:
         j['running'] = False
+
+
+_NOM = threading.Lock()
+
+
+@lru_cache(2000)
+def nominatim(kind, **k):
+    """search / reverse of Nominatim: at most one request a second and nothing asked twice, as its usage policy wants"""
+    with _NOM:
+        r = requests.get('https://nominatim.openstreetmap.org/' + kind, params=dict(k, format='json'), headers=UA, timeout=30); time.sleep(1.05)
+    r.raise_for_status(); return r.json()
+
+
+@lru_cache(200)
+def osrm(c):
+    r = requests.get('https://router.project-osrm.org/route/v1/driving/' + c, params={'overview': 'full', 'geometries': 'geojson'}, headers=UA, timeout=60)
+    r.raise_for_status(); return r.text
+
+
+def stop_job(jid):
+    j = JOBS.get(jid)
+    if j and j.get('proc') and j['running']:
+        j['stopped'] = True            # before the kill: the page may ask in between
+        subprocess.call(['taskkill', '/T', '/F', '/PID', str(j['proc'].pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=window.NO_WINDOW)
 
 
 class H(BaseHTTPRequestHandler):
@@ -410,41 +445,37 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, HTML.replace('__ZONE_KM__', json.dumps(ZONE_KM)), 'text/html; charset=utf-8')
         if u.path == '/logo.svg':
             return self.send(200, open(os.path.join(APP, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
+        if u.path == '/archivo.woff2':
+            return self.send(200, open(os.path.join(APP, 'docs', 'fonts', 'archivo.woff2'), 'rb').read(), 'font/woff2')
         if u.path == '/api/config':
             return self.send(200, json.dumps({'ac_root': find_ac()}))
         if u.path == '/api/route':
-            r = requests.get('https://router.project-osrm.org/route/v1/driving/' + q['c'][0], params={'overview': 'full', 'geometries': 'geojson'},
-                             headers={'User-Agent': 'ac-track-builder/1.0'}, timeout=60)
-            return self.send(r.status_code, r.text)
+            try: return self.send(200, osrm(q['c'][0]))
+            except requests.RequestException as e: return self.send(502, json.dumps({'error': str(e)}))
         if u.path == '/api/search':
-            r = requests.get('https://nominatim.openstreetmap.org/search', params={'q': q['q'][0], 'format': 'json', 'limit': 1},
-                             headers={'User-Agent': 'ac-track-builder/1.0'}, timeout=30)
-            return self.send(200, r.text)
+            try: return self.send(200, json.dumps(nominatim('search', q=q['q'][0], limit=1)))
+            except requests.RequestException as e: return self.send(502, json.dumps({'error': str(e)}))
         if u.path == '/api/describe':
             pts = json.loads(q['p'][0])
-            H_ = {'User-Agent': 'ac-track-builder/1.0'}
-            def rev(lat, lon, zoom):
-                r = requests.get('https://nominatim.openstreetmap.org/reverse', params={'lat': lat, 'lon': lon, 'format': 'json', 'zoom': zoom,
-                                 'addressdetails': 1, 'accept-language': 'it'}, headers=H_, timeout=30)
-                time.sleep(1.05); return r.json()
+            def rev(lat, lon, zoom): return nominatim('reverse', lat=lat, lon=lon, zoom=zoom, addressdetails=1, **{'accept-language': 'it'})
             def town(a):
                 ad = a.get('address', {})
                 return ad.get('village') or ad.get('town') or ad.get('city') or ad.get('municipality') or a.get('name') or ''
             def landmark(lat, lon):
-                """named mountain pass / saddle / peak within ~400 m (OSM API, small box)"""
+                """named mountain pass / saddle / peak within ~400 m"""
                 try:
                     d = 0.004
-                    r = requests.get('https://api.openstreetmap.org/api/0.6/map', params={'bbox': '%f,%f,%f,%f' % (lon - d * 1.4, lat - d, lon + d * 1.4, lat + d)}, headers=H_, timeout=40)
-                    import xml.etree.ElementTree as ET, math as m_
+                    import math as m_
+                    box = '%f,%f,%f,%f' % (lat - d, lon - d * 1.4, lat + d, lon + d * 1.4)
                     best = None
-                    for n in ET.fromstring(r.content).iter('node'):
-                        t = {x.get('k'): x.get('v') for x in n.iter('tag')}
+                    for n in overpass('(node["mountain_pass"="yes"]["name"](%s);node["natural"~"^(saddle|peak)$"]["name"](%s););out body;' % (box, box), 5, tries=1, wait=1):          # only a nicer name: never waits for a busy server
+                        t = n.get('tags', {})
                         if 'name' in t and (t.get('mountain_pass') == 'yes' or t.get('natural') in ('saddle', 'peak')):
-                            dd = m_.hypot(float(n.get('lat')) - lat, (float(n.get('lon')) - lon) * 0.7)
+                            dd = m_.hypot(n['lat'] - lat, (n['lon'] - lon) * 0.7)
                             if t.get('natural') == 'peak' and t.get('mountain_pass') != 'yes' and dd > 0.0013: continue   # peaks only if ~on the finish
                             if best is None or dd < best[0]: best = (dd, t['name'])
                     return best[1] if best else ''
-                except Exception:
+                except (Exception, SystemExit):
                     return ''
             out = {}
             try:
@@ -467,10 +498,7 @@ class H(BaseHTTPRequestHandler):
                 out = {'error': str(e)}
             return self.send(200, json.dumps(out, ensure_ascii=False))
         if u.path == '/api/stop':
-            jid = q['id'][0]; j = JOBS.get(jid)
-            if j and j.get('proc') and j['running']:
-                j['stopped'] = True            # before the kill: the page may ask in between
-                subprocess.call(['taskkill', '/T', '/F', '/PID', str(j['proc'].pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stop_job(q['id'][0])
             return self.send(200, '{}')
         if u.path == '/api/jobs':
             out = []
@@ -518,7 +546,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 for k in range(0, len(pts), 100):
                     r = requests.get('https://api.opentopodata.org/v1/eudem25m', params={'locations': '|'.join('%.5f,%.5f' % tuple(p) for p in pts[k:k + 100])},
-                                     headers={'User-Agent': 'ac-track-builder/1.0'}, timeout=30).json()
+                                     headers=UA, timeout=30).json()
                     h += [x['elevation'] or 0 for x in r['results']]; time.sleep(1.05)
                 return self.send(200, json.dumps({'h': h}))
             except Exception as e:
@@ -549,13 +577,29 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
-    browse = (lambda: None) if os.environ.get('ACSB_NO_BROWSER') == '1' else (lambda: webbrowser.open(URL))
+    server_only = os.environ.get('ACSB_NO_BROWSER') == '1'
+    own = not server_only and os.environ.get('ACSB_BROWSER') != '1' and window.available()
+    show = lambda **k: window.show(URL, os.path.join(ROOT, 'build', 'window'), **k)
     try:
         srv = Server(('127.0.0.1', PORT), H)
-    except OSError:      # already running: just open the page
-        print('Creatore PS: gi\u00e0 aperto su %s' % URL); browse(); return
+    except OSError:      # already running: just show the page
+        print('Creatore PS: gi\u00e0 aperto su %s' % URL)
+        if own: show()
+        elif not server_only: webbrowser.open(URL)
+        return
+    if own:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        running = lambda: [i for i, j in list(JOBS.items()) if j['running']]
+        show(busy=lambda: bool(running()), stop=lambda: [stop_job(i) for i in running()])
+        return srv.shutdown()
     print('Creatore PS: %s  (chiudi questa finestra per fermarlo)' % URL, flush=True)
-    threading.Timer(1.0, browse).start()
+    if not server_only:
+        threading.Timer(1.0, lambda: webbrowser.open(URL)).start()
+        if not window.has_console():          # nothing to close: a small message keeps the program going
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            window.ask('Il creatore \u00e8 aperto nel browser:\n%s\n\nPremi OK per chiudere il programma.' % URL, 0x40)
+            for i in list(JOBS): stop_job(i)
+            return srv.shutdown()
     srv.serve_forever()
 
 

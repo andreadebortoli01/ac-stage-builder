@@ -4,5 +4,8 @@ All rights reserved.
 The source code in this repository may be viewed and used to build tracks for personal use.
 Redistribution or commercial use requires the author's written permission.
 
+Tracks built with it contain adapted third-party data: they may be shared, not sold, with their ATTRIBUTION.txt.
+Their satellite pictures, and those in the project page, are under CC BY-NC-SA 4.0.
+
 Third-party data and code keep their own licences (see README: OpenStreetMap ODbL, TINITALY CC BY 4.0,
 Sentinel-2 cloudless CC BY-NC-SA 4.0, ideas and AI line format from OpenLaps under the MIT License).

@@ -473,6 +473,19 @@ H_src = H_raw.copy()
 if BRIDGE.any():
     idx = np.arange(NS); ok = ~BRIDGE
     H_src[BRIDGE] = np.interp(idx[BRIDGE], idx[ok], H_raw[ok])
+    ring_ = np.zeros(NS, bool)
+    for c_, r_ in _osm_rings(): ring_ |= np.hypot(CX - c_[0], CZ - c_[1]) < r_ + 5
+    deck_ = np.array([WAYS[names0[s_][2]]['tags'].get('bridge', 'no') not in ('no', '') for s_ in SEG])
+    for r_ in np.split(np.where(deck_)[0], np.where(np.diff(np.where(deck_)[0]) > 1)[0] + 1):
+        if not len(r_): continue
+        a_, b_ = r_[0], r_[-1]          # the mapped deck is often shorter than the dip of the DTM: up to 30 m more on each side, never on a ring
+        while a_ > 0 and S[r_[0]] - S[a_ - 1] <= 30 and not ring_[a_ - 1]: a_ -= 1
+        while b_ < NS - 1 and S[b_ + 1] - S[r_[-1]] <= 30 and not ring_[b_ + 1]: b_ += 1
+        hull = []                       # taut string over the ground from one side to the other
+        for i_ in range(a_, b_ + 1):
+            while len(hull) > 1 and (H_src[hull[-1]] - H_src[hull[-2]]) * (S[i_] - S[hull[-2]]) <= (H_src[i_] - H_src[hull[-2]]) * (S[hull[-1]] - S[hull[-2]]): hull.pop()
+            hull.append(i_)
+        k_ = np.arange(a_, b_ + 1); H_src[k_] = np.minimum(np.interp(S[k_], S[hull], H_src[hull]), H_src[k_] + 5.0)
     print('bridges/tunnels: %d samples interpolated' % BRIDGE.sum())
 BRIDGE_D = np.convolve(BRIDGE.astype(float), np.ones(5), 'same') > 0      # deck + abutments
 from scipy.ndimage import median_filter
@@ -1368,7 +1381,7 @@ def build_road():
                 a0, b0 = int(run[0]), int(run[-1]); mid = (a0 + b0) // 2
                 if a0 > 0: Pv[a0:mid + 1] = Pv[a0 - 1]
                 if b0 < NS - 1: Pv[mid + 1:b0 + 1] = Pv[b0 + 1]
-                across[mid] = ZONE is not None          # the piece from one arm to the other: it could come up through the ring
+                across[mid] = True          # the piece from one arm to the other: it could come up through the ring
         VE[side] = Pv[:, 2].copy()
         # skirt hanging below the verge edge: hides any crack between road and terrain (non-physical)
         top = Pv[:, 2]; bot = top - np.array([0, 1.8, 0])
@@ -3400,7 +3413,21 @@ def side_blocked(P):
     if c is None: return False
     dk, j = kd_.query(P, k=min(6, len(c['q'])), distance_upper_bound=3.0); ok = np.isfinite(dk); j = np.minimum(j, len(c['q']) - 1); d = P[:, None] - c['q'][j]
     ok &= c['end'][j] > 4.0          # (a drive that ends at the house)
-    return bool((ok & (np.abs((d * c['tg'][j]).sum(-1)) < 1.1) & (np.abs((d * c['lf'][j]).sum(-1)) < 0.95)).any())
+    ok = ok & (np.abs((d * c['tg'][j]).sum(-1)) < 1.1) & (np.abs((d * c['lf'][j]).sum(-1)) < 0.95)
+    if not ok.any(): return False
+    if (ok & (np.abs((d * c['lf'][j]).sum(-1)) < 0.45)).any(): return True
+    from matplotlib.path import Path
+    return bool(Path(P).contains_points(c['q'][np.unique(j[ok])]).any())          # the road goes in; one that only runs along the wall stays outside
+
+
+def room_above(Q, y):
+    """height over y of the lowest road that passes above the points Q (inf = none): what stands there must stay under its asphalt"""
+    dd, ii = road_dist(Q[:, 0], Q[:, 1]); m = (dd < HW[ii] + VERGE) & (H[ii] > y + 2.0); r = float((H[ii][m] - y).min()) if m.any() else np.inf
+    c, kd_ = side_rows_tree()
+    if c is not None:
+        ds, j = kd_.query(Q); m = (ds < np.maximum(c['wl'], c['wr'])[j] + 0.5) & (c['y'][j] > y + 2.0)
+        if m.any(): r = min(r, float((c['y'][j][m] - y).min()))
+    return r
 
 
 def road_under(X, Z):
@@ -3478,13 +3505,16 @@ def build_side_roads():
         for on_, k, k1 in ((st['portal'][0], 0, 1), (st['portal'][1], n - 1, n - 2)):          # tunnel mouth: dark opening in a concrete front
             if not on_: continue
             c_, d_ = (l_[k] + r_[k]) / 2, st['q'][k] - st['q'][k1]; d_ = d_ / (np.linalg.norm(d_) + 1e-9); u_ = np.array([d_[1], -d_[0]]); w_ = np.linalg.norm(l_[k] - r_[k]) / 2 + 0.5; y_ = min(P[k, 1], P[n + k, 1])
+            top_ = min(6.0, room_above(np.array([c_ + u_ * a + d_ * b for a in np.linspace(-w_ - 4.0, w_ + 4.0, 13) for b in np.linspace(-1.0, 12.0, 14)]), y_) - 0.6)
+            if top_ < 2.2: continue          # no room for a mouth under the road above
+            open_ = min(4.6, top_ - 0.5)
             def panel(m_, a0, a1, h0, h1, back):
                 Q = np.array([[*(c_ + u_ * a - d_ * back), h] for a, h in ((a0, h0), (a1, h0), (a1, h1), (a0, h1))])[:, [0, 2, 1]]; N = np.array([-d_[0], 0, -d_[1]])
                 m_.add(Q, np.tile(N, (4, 1)), np.array([[a0, -h0], [a1, -h0], [a1, -h1], [a0, -h1]]) / 4, facing(Q, np.array([0, 1, 2, 0, 2, 3]), N))
-            panel(PD, -w_, w_, y_ - 0.5, y_ + 4.6, 0.0)
-            wall_prism(PW, np.array([[*(c_ + u_ * a + d_ * 0.5), y_] for a in np.linspace(-w_ - 3.5, w_ + 3.5, 5)])[:, [0, 2, 1]], -1.5, 6.0, 0.6)          # (nobody drives through the dark panel)
-            for a0, a1, h0, h1 in ((-w_ - 3.5, -w_, y_ - 1.5, y_ + 6.0), (w_, w_ + 3.5, y_ - 1.5, y_ + 6.0), (-w_, w_, y_ + 4.6, y_ + 6.0)): panel(PF, a0, a1, h0, h1, 0.15)
-            for a0, a1, h0, h1, N in ((-w_ - 3.5, -w_ - 3.5, y_ - 1.5, y_ + 6.0, [-u_[0], 0, -u_[1]]), (w_ + 3.5, w_ + 3.5, y_ - 1.5, y_ + 6.0, [u_[0], 0, u_[1]]), (-w_ - 3.5, w_ + 3.5, y_ + 6.0, y_ + 6.0, [0, 1, 0])):
+            panel(PD, -w_, w_, y_ - 0.5, y_ + open_, 0.0)
+            wall_prism(PW, np.array([[*(c_ + u_ * a + d_ * 0.5), y_] for a in np.linspace(-w_ - 3.5, w_ + 3.5, 5)])[:, [0, 2, 1]], -1.5, top_, 0.6)          # (nobody drives through the dark panel)
+            for a0, a1, h0, h1 in ((-w_ - 3.5, -w_, y_ - 1.5, y_ + top_), (w_, w_ + 3.5, y_ - 1.5, y_ + top_), (-w_, w_, y_ + open_, y_ + top_)): panel(PF, a0, a1, h0, h1, 0.15)
+            for a0, a1, h0, h1, N in ((-w_ - 3.5, -w_ - 3.5, y_ - 1.5, y_ + top_, [-u_[0], 0, -u_[1]]), (w_ + 3.5, w_ + 3.5, y_ - 1.5, y_ + top_, [u_[0], 0, u_[1]]), (-w_ - 3.5, w_ + 3.5, y_ + top_, y_ + top_, [0, 1, 0])):
                 e0, e1 = c_ + u_ * a0 - d_ * 0.15, c_ + u_ * a1 - d_ * 0.15; b_ = d_ * 11.0       # sides and top go back into the slope
                 Q = np.array([[e0[0], h0, e0[1]], [e1[0], h1, e1[1]], [e1[0] + b_[0], h1, e1[1] + b_[1]], [e0[0] + b_[0], h0, e0[1] + b_[1]]]); PF.add(Q, np.tile(N, (4, 1)), np.array([[0, 0], [0, 1], [2.7, 1], [2.7, 0]]), facing(Q, np.array([0, 1, 2, 0, 2, 3]), np.array(N, float)))
         if mb.nv > 50000:
@@ -3940,6 +3970,8 @@ Data and sources
 - Horizon relief: Copernicus DEM GLO-30, (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018,
   provided under COPERNICUS by the European Union and ESA; all rights reserved
 - Satellite image: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), CC BY-NC-SA 4.0 - non-commercial
+  (the ground and mountain pictures of this track are adapted from it: share them under the same licence, never sell them)
+  https://creativecommons.org/licenses/by-nc-sa/4.0/
 - Tree heights: Canopy Height Maps v2, Meta and World Resources Institute, CC BY 4.0 - https://registry.opendata.aws/dataforgood-fb-forestsv2/
 - AI line format: as written by OpenLaps (MIT License)
 - Ground, asphalt, gravel and rock detail: ambientCG.com (CC0) - https://ambientcg.com
