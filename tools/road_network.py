@@ -12,7 +12,7 @@
 import math, re, numpy as np
 from collections import defaultdict
 from scipy.ndimage import gaussian_filter1d, median_filter, minimum_filter1d
-from scipy.sparse import csr_matrix
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import spsolve
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -487,7 +487,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             while e_ + 1 < n - 1 and quad[e_ + 1] and km[e_ + 1] == km[j]: e_ += 1
             sl = slice(j, e_ + 2)
             strips.append(dict(q=q[sl].copy(), lf=lf[sl].copy(), tg=tg[sl].copy(), sl=rs[sl].copy(), wl=wl[sl].copy(), wr=wr[sl].copy(), hw=hw[sl].copy(),
-                               wdt=float(np.median(hw[sl])), yl=yl[sl].copy(), yr=yr[sl].copy(), y5=Y5[:, sl].copy(), bent=bent[sl].copy(), e5=ins[:, sl].copy(), mname=km[j][0], bridge=km[j][1],
+                               wdt=float(np.median(hw[sl])), yl=yl[sl].copy(), yr=yr[sl].copy(), y5=Y5[:, sl].copy(), bent=bent[sl].copy(), e5=ins[:, sl].copy(), mname=km[j][0], bridge=km[j][1], ends=(j == 0, e_ + 2 >= n),
                                portal=(j > 0 and bool(deep[j - 1]), e_ + 2 < n and bool(deep[e_ + 2]))))       # the tunnel begins right before / after this strip
             j = e_ + 1
     log('side roads: %d OSM ways joined into %d roads, %d strips, %.1f km; %d pass over / under the course, %d cut there (not enough height), %.0f m in tunnels, %.0f m narrowed between houses' % (
@@ -510,6 +510,24 @@ def clip(P, UV, I, e):
         if o.sum() == 1: m, n = mid(b, a), mid(c, a); keep.append([[m, b, c], [m, c, n]])      # a is under the other road
         else: keep.append([[a, mid(a, b), mid(a, c)]])                                             # only a is outside
     return np.array(P), np.array(UV), np.concatenate(keep).ravel()
+
+
+def body(P, I, sl, st):
+    """rows [j0, j1) of a cut strip that belong to its main piece. A road that starts at the middle of the one it joins can come out
+    on the far side of it with a corner: such a crumb (< 4 m2, < 3 m long) at the very end of a road is left out"""
+    I = I.reshape(-1, 3); _, w = np.unique(np.round(P[:, [0, 2]], 3), axis=0, return_inverse=True); T = w.ravel()[I]; m = int(T.max()) + 1; s = st['sl']; j0, j1 = 0, len(s)
+    c = connected_components(coo_matrix((np.ones(2 * len(T)), (np.r_[T[:, 0], T[:, 1]], np.r_[T[:, 1], T[:, 2]])), (m, m)), directed=False)[1][T[:, 0]]
+    a, b = P[I[:, 1]] - P[I[:, 0]], P[I[:, 2]] - P[I[:, 0]]; area = np.bincount(c, np.abs(a[:, 0] * b[:, 2] - a[:, 2] * b[:, 0]) / 2); big = int(area.argmax())
+    if area[big] < 8: return j0, j1
+    r = {int(k): (sl[I[c == k]].min(), sl[I[c == k]].max()) for k in np.unique(c)}; lo, hi = r.pop(big); crumb = lambda L: L and all(area[k] < 4 and r[k][1] - r[k][0] < 3 for k in L)
+    if st['ends'][0] and crumb([k for k in r if sum(r[k]) / 2 < lo]): j0 = max(int(np.searchsorted(s, lo, 'right')) - 1, 0)
+    if st['ends'][1] and crumb([k for k in r if sum(r[k]) / 2 > hi]): j1 = min(int(np.searchsorted(s, hi, 'left')) + 1, len(s))
+    return (j0, j1) if j1 - j0 > 1 else (0, len(s))
+
+
+def rows(st, a, b):
+    """the same strip, only its cross-sections a..b"""
+    return dict({k: (v[:, a:b] if k in ('y5', 'e5') else v[a:b]) if isinstance(v, np.ndarray) else v for k, v in st.items()}, cut=True)
 
 
 def weld(strips, fixed=None):

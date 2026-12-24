@@ -3338,8 +3338,9 @@ def plan_side_roads():
     pkg = lambda V: (pkg_sdf(V[:, 0], V[:, 1]), np.nan_to_num(pkg_h(V[:, 0], V[:, 1])), None)
     strips, mouths = road_network.plan(ways, xz, skip, on, _Course({n: xz[n] if n in xz else node_xz(n) for n in on}), pkg, arms, lambda V: ground0(V[:, 0], V[:, 1]), side_hw, side_kind, near, ends, walls=house_walls())
     SIDE_MOUTHS.extend(mouths)
-    for st in strips:
-        n = len(st['q']); l_ = st['q'] + st['lf'] * st['wl'][:, None]; r_ = st['q'] - st['lf'] * st['wr'][:, None]
+    todo = strips[::-1]; crumbs = 0
+    while todo:
+        st = todo.pop(); n = len(st['q']); l_ = st['q'] + st['lf'] * st['wl'][:, None]; r_ = st['q'] - st['lf'] * st['wr'][:, None]
         # left and right edge, then the three inner points used only where the surface is not flat across (junctions)
         u5 = np.array([0, .25, .5, .75, 1.0]); X5 = np.stack([l_, st['q'] + st['lf'] * st['wl'][:, None] / 2, st['q'], st['q'] - st['lf'] * st['wr'][:, None] / 2, r_])
         P5 = np.stack([X5[..., 0], st['y5'], X5[..., 1]], -1); od = [0, 4, 1, 2, 3]; row = {k: od.index(k) * n for k in range(5)}; I = []
@@ -3349,10 +3350,13 @@ def plan_side_roads():
         P, UV, I = P5[od].reshape(-1, 3), np.c_[np.repeat(u5[od], n), np.tile(st['sl'] / 12, 5)], np.array(I); e5 = st['e5'][od].ravel()
         if (e5 < 0).any(): P, UV, I = road_network.clip(P, UV, I, e5)
         if not len(I): continue
+        if len(P) > 5 * n and not st.get('cut'):          # the first metres may come out on the far side of the road it joins: the strip starts later
+            j0, j1 = road_network.body(P, I, UV[:, 1] * 12, st)
+            if j1 - j0 < n: crumbs += 1; todo.append(road_network.rows(st, j0, j1)); continue
         st.update(P=P, I=orient_up(P, I), UV=UV)
         SIDE_STRIPS.append(st)
     tri_ = np.concatenate([nd.mesh.pos[nd.mesh.idx.reshape(-1, 3)].astype(float) for nd in NODES_OUT if nd.name.startswith('1ROAD_')])
-    print('side roads: edges welded to the road they join (largest correction %.0f cm)' % (100 * road_network.weld(SIDE_STRIPS, tri_)))
+    print('side roads: edges welded to the road they join (largest correction %.0f cm), %d corners past the junction left out' % (100 * road_network.weld(SIDE_STRIPS, tri_), crumbs))
 
 
 def _side_rows():
@@ -3503,7 +3507,7 @@ def build_side_parapets():
         n = len(st['q'])
         if not st['bridge'] or n < 3: continue
         for row, sg in ((slice(0, n), 1), (slice(n, 2 * n), -1)):
-            e = st['P'][row] + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 0.18 * sg; o = e + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 1.4 * sg
+            e = st['P'][row] + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 0.26 * sg; o = e + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 1.4 * sg
             up = e[:, 1] - terrain_h(o[:, 0], o[:, 2]) > 1.2; d, j = kd.query(e[:, [0, 2]], k=min(24, len(Q)))
             up &= ~((own[j] != k) & (d < R[j] + 0.4) & (np.abs(Y[j] - e[:, 1:2]) < 2.5)).any(1)
             for r in np.split(np.arange(n), np.where(np.diff(up.astype(int)) != 0)[0] + 1):
