@@ -1,0 +1,42 @@
+# Builds the Windows installer and publishes it as a release when a version tag is pushed (git tag v1.2.3, git push origin v1.2.3).
+# The version number is AppVersion in installer/setup.iss.
+name: Windows installer
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Packages
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Tag and installer version must match
+        shell: bash
+        run: grep -q "AppVersion \"${GITHUB_REF_NAME#v}\"" installer/setup.iss
+      - name: Inno Setup
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Build
+        shell: cmd
+        run: installer\build_exe.bat
+      - name: The program starts and its page answers
+        shell: pwsh
+        run: |
+          $env:ACSB_NO_BROWSER = '1'; $env:ACSB_PORT = '8799'; $env:ACSB_HOME = "$env:RUNNER_TEMP\acsb"
+          $p = Start-Process 'build\dist\AC Stage Builder\AC Stage Builder.exe' -PassThru
+          $ok = $false
+          foreach ($i in 1..60) { try { if ((Invoke-WebRequest http://127.0.0.1:8799/ -UseBasicParsing).Content -match 'Zona open world') { $ok = $true; break } } catch { Start-Sleep 1 } }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw 'the page does not answer' }
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/installer/*.exe --title "AC Stage Builder ${GITHUB_REF_NAME#v}" --notes-file installer/release_notes.md

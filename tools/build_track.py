@@ -907,6 +907,15 @@ def tex_armco():
 
 
 @cached
+def tex_arrow(deg):
+    """direction board of a special stage: black arrow on yellow, bent by deg (+ = left)"""
+    im = Image.new('RGB', (1024, 1024), (252, 200, 0)); d = ImageDraw.Draw(im); K = (18, 18, 18); d.rectangle([22, 22, 1001, 1001], outline=K, width=30)
+    a = math.radians(deg); u = np.array([-math.sin(a), -math.cos(a)]); n = np.array([-u[1], u[0]]); c = np.array([512 + 130 * math.sin(a), 560.0 if deg else 640.0]); e = c + u * (250 if deg else 330)
+    d.line([(c[0], 890), tuple(c)], fill=K, width=120); d.ellipse([c[0] - 60, c[1] - 60, c[0] + 60, c[1] + 60], fill=K); d.line([tuple(c), tuple(e)], fill=K, width=120)
+    d.polygon([tuple(e + u * 190), tuple(e + n * 165 - u * 10), tuple(e - n * 165 - u * 10)], fill=K)
+    return dds.encode(np.dstack([np.asarray(im.resize((256, 256), Image.LANCZOS)), np.full((256, 256), 255, np.uint8)]))
+
+
 def tex_sign(kind):
     W_, H_ = 512, 512
     im = Image.new('RGBA', (W_, H_), (255, 255, 255, 255)); d = ImageDraw.Draw(im)
@@ -3480,7 +3489,7 @@ def panel(mb, c, f, w, h, y0, facing_dir):
 
 
 def build_furniture():
-    if not ZONE: build_signs()
+    if not ZONE: build_signs(); build_arrows()
     # AC dummies
     for k in range(4):
         i = max(I_START - 2 - k * 4, 0)
@@ -3498,6 +3507,44 @@ def build_furniture():
     p, f, l = frame(i_mid)
     NODES_OUT.append(kn5.Node('AC_TIME_0_L', matrix=dummy_matrix(p + l * (HW[i_mid] + 1.5) + [0, 1, 0], f)))
     NODES_OUT.append(kn5.Node('AC_TIME_0_R', matrix=dummy_matrix(p - l * (HW[i_mid] + 1.5) + [0, 1, 0], f)))
+
+
+ARROWS = (0, 45, 90, -45, -90)
+
+
+def build_arrows():
+    """the way to go on a special stage: a yellow arrow 30 m before every junction and roundabout, and a second one across the junction
+    where the stage turns off. The surrounding roads can be driven too, so the stage must be recognisable"""
+    kd_, _, _, sid, _ = side_strip_index(with_ids=True); st_ = [s_ for s_ in SIDE_STRIPS if not s_['bridge']]; hw_ = house_walls(); ev = []; ang = lambda a, b: math.degrees(math.atan2(T[b] @ LEFT[a], T[b] @ T[a]))
+    for q, _ in SIDE_MOUTHS:
+        j = int(road_dist([q[0]], [q[1]])[1][0]); w = st_[sid[int(kd_.query(q)[1])]]['wdt'] if kd_ is not None else 3.0
+        if w >= 2.4 or abs(ang(max(j - 9, 0), min(j + 9, NS - 1))) > 35: ev.append((j, j, w >= 2.4))          # (drives and tracks only where the stage bends there)
+    cov = np.where(COVERED)[0]
+    if len(cov): ev += [(int(r[0]), int(r[-1]), True) for r in np.split(cov, np.where(np.diff(cov) > 1)[0] + 1)]
+    grp = []
+    for a, b, _ in sorted(ev):
+        if grp and a - grp[-1][1] < 9 and (a - grp[-1][0] < 18 or b > a): grp[-1][1] = max(b, grp[-1][1])          # (corners of the same junction)
+        elif I_START - 5 < a and b < I_FINISH + 5: grp.append([a, b])
+    mb = {k: MB() for k in ARROWS}; post = MB(); n = 0; last = (-999, 0)
+
+    def put(i, side, k):
+        """board beside the road near sample i: off every road, away from walls"""
+        nonlocal n
+        for sd in (side, -side):
+            for back in (0, 4, -4, 8, -8, 12):
+                for off in (1.5, 2.2, 3.0):
+                    p, f, l = frame(i, (HW[i] + off) * sd, back); x = np.array([[p[0], p[2]]]); d, m = road_dist(x[:, 0], x[:, 1])
+                    if d[0] < HW[m[0]] + 0.8 or side_out(x)[0] < 0.8 or hw_ is not None and hw_.query(x[0])[0] < 1.0: continue
+                    p[1] = max(float(terrain_h([p[0]], [p[2]])[0]), H[i] - 0.4); panel(mb[k], p, f, 0.85, 0.85, 1.05, -f); panel(post, p + f * 0.02, f, 0.06, 1.85, 0.0, -f); panel(post, p + f * 0.03, f, 0.85, 0.85, 1.05, f); n += 1; return
+    for a, b in grp:
+        i0, i1 = max(a - 10, 0), min(b + 10, NS - 1); t = ang(i0, i1); k = min(ARROWS, key=lambda v: abs(v - max(-90, min(90, t)))); at = max(a - 15, 1)
+        if k == 0 and last[1] == 0 and at - last[0] < 40: continue          # straight on again a moment later: one board is enough
+        put(at, -1, k); last = (at, k)
+        if abs(k) > 45 and b - a < 12: put(min(b + 4, NS - 2), -1 if k > 0 else 1, k)
+    for k in ARROWS:
+        if mb[k].nv: NODES_OUT.append(kn5.Node('STAGE_ARROWS_%d' % ARROWS.index(k), mesh=mb[k].mesh('arrow%d' % ARROWS.index(k))))
+    if n: NODES_OUT.append(kn5.Node('STAGE_ARROWS_POSTS', mesh=post.mesh('sign_back')))
+    print('direction arrows: %d boards at %d junctions and roundabouts' % (n, len(grp)))
 
 
 def build_signs():
@@ -3832,6 +3879,7 @@ IS_FIXED=0
     SC = 3.0; MG = 20
     xs = CX[i_a:i_b + 1]; zs = CZ[i_a:i_b + 1]
     minx, maxx, minz, maxz = xs.min(), xs.max(), zs.min(), zs.max()
+    if not ZONE: minx, maxx, minz, maxz = minx - 150, maxx + 150, minz - 150, maxz + 150; SC = max(SC, math.ceil(max(maxx - minx, maxz - minz) / 150) / 10)
     if ZONE: minx, maxx, minz, maxz = ZONE; SC = max(SC, math.ceil((maxx - minx) / 150) / 10)          # the whole square, at most 1500 px
     Wm = (maxx - minx) / SC + 2 * MG; Hm = (maxz - minz) / SC + 2 * MG
     W_(os.path.join(D, 'map.ini'), '[PARAMETERS]\nWIDTH=%.2f\nHEIGHT=%.2f\nMARGIN=%d\nSCALE_FACTOR=%.1f\nMAX_SIZE=1600\nX_OFFSET=%.2f\nZ_OFFSET=%.2f\nDRAWING_SIZE=10\n'
@@ -3839,14 +3887,17 @@ IS_FIXED=0
     im = Image.new('RGBA', (int(Wm), int(Hm)), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     pts = [((x - minx) / SC + MG, (z - minz) / SC + MG) for x, z in zip(xs, zs)]
     def net(d, more):
-        """open world: all the other roads, thinner"""
+        """all the other roads, thinner (around a stage only those that are built, faint: the way to go is the yellow one)"""
+        if not ZONE:
+            for st in SIDE_STRIPS: d.line([((x - minx) / SC + MG, (z - minz) / SC + MG) for x, z in st['q']], fill=(255, 255, 255, 120), width=3 + more, joint='curve')
         for w_, q in sorted(ZONE_LINES, key=lambda e: side_hw(WAYS[e[0]]['tags'])):
             c = WAYS[w_]['tags']['highway']; m_ = c.startswith(('motorway', 'trunk', 'primary', 'secondary', 'tertiary'))
             d.line([((x - minx) / SC + MG, (z - minz) / SC + MG) for x, z in q], fill=(255, 255, 255, 255) if c != 'track' else (205, 205, 205, 255), width=(6 if m_ else 2 if c in ('track', 'service') else 4) + more, joint='curve')
-    net(d, 0); d.line(pts, fill=(255, 255, 255, 255), width=8, joint='curve')
+    net(d, 0); d.line(pts, fill=(255, 255, 255, 255) if ZONE else (255, 205, 30, 255), width=8, joint='curve')
     im.save(os.path.join(OUT, 'map.png'))
     ol = Image.new('RGBA', im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(ol)
-    net(d, 2); d.line(pts, fill=(255, 255, 255, 255), width=12, joint='curve')
+    if ZONE: net(d, 2)
+    d.line(pts, fill=(255, 255, 255, 255), width=12, joint='curve')
     p0 = pts[I_START - i_a]; d.ellipse([p0[0] - 14, p0[1] - 14, p0[0] + 14, p0[1] + 14], fill=(60, 220, 60, 255))
     if not ZONE: d.ellipse([pts[-1][0] - 14, pts[-1][1] - 14, pts[-1][0] + 14, pts[-1][1] + 14], fill=(230, 50, 50, 255))
     ol.save(os.path.join(U, 'outline.png'))
@@ -3980,6 +4031,7 @@ def main():
     for k, (wc, sc_) in enumerate(FACADES):
         TEX['facade%d.dds' % k] = tex_facade(wc, sc_, 100 + k); mat('facade%d' % k, 'facade%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
         TEX['facadeg%d.dds' % k] = tex_facade(wc, sc_, 100 + k, garage=True); mat('facadeg%d' % k, 'facadeg%d.dds' % k, ksAmbient=0.42, ksDiffuse=0.45)
+    for k, deg in enumerate(ARROWS): TEX['arrow%d.dds' % k] = tex_arrow(deg); mat('arrow%d' % k, 'arrow%d.dds' % k, ksAmbient=0.5, ksDiffuse=0.45)
     TEX['tunnel_dark.dds'] = dds.solid((9, 9, 10)); mat('tunnel_dark', 'tunnel_dark.dds', ksAmbient=0.25, ksDiffuse=0.05, ksSpecular=0.0)
     TEX['gutter.dds'] = dds.solid((118, 98, 78)); mat('gutter', 'gutter.dds', ksAmbient=0.4, ksDiffuse=0.45, ksSpecular=0.3, ksSpecularEXP=30.0)
     rl_ = np.zeros((128, 256, 4), np.uint8); rl_[..., :3] = (40, 42, 44)

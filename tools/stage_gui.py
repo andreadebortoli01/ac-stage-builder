@@ -67,10 +67,10 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  <header><img src="/logo.svg" width="46" height="46" alt=""><div><h1>Creatore <b>PS</b> per Assetto Corsa</h1><p>Prove e zone open world su strade vere</p></div></header>
  <div class="open"><label class="f" for="stages">Riprendi una pista gi&agrave; creata</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash; nuova &mdash;</option></select></div>
  <section class="card"><h2><span class="num">1</span><span id="t1">Percorso</span></h2>
-  <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova da A a B</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
+  <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova speciale</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
   <p class="edit" id="editing" hidden></p>
-  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>Trascina i punti per correggerli, clic destro per toglierli.</p>
-  <p class="hint m-zone"><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
+  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>In pista frecce gialle indicano la strada da fare; puoi girare anche nelle strade attorno.<br>Trascina i punti per correggerli, clic destro per toglierli.</p>
+  <p class="hint m-zone">Giri dove vuoi, senza un percorso da seguire.<br><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
   <p class="hint m-fixed">Pista fatta a mano (es. circuito su ghiaccio): posizione e forma restano quelle del suo file. Qui puoi cambiare i testi e ricrearla.</p>
   <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button></div>
   <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
@@ -261,7 +261,7 @@ function result(s,sid,name,zone,z){
 async function stopJob(){ if(!job||!confirm('Fermare la creazione?')) return; $('stop').disabled=true; await api('/api/stop?id='+encodeURIComponent(job)); }
 
 // ---- existing stages, settings
-async function loadList(){ const r=await api('/api/stages'), g=[['Prove da A a B',x=>!x.type],['Zone open world',x=>x.type=='zone'],['Altre piste',x=>x.type&&x.type!='zone']];
+async function loadList(){ const r=await api('/api/stages'), g=[['Prove speciali',x=>!x.type],['Zone open world',x=>x.type=='zone'],['Altre piste',x=>x.type&&x.type!='zone']];
   $('stages').innerHTML='<option value="">&mdash; nuova &mdash;</option>'+g.map(([t,f])=>{ const l=r.filter(f); return l.length?`<optgroup label="${t}">`+l.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.type=='zone'&&x.size_m?' ('+km(x.size_m)+' km)':(x.type=='ice'?' (ghiaccio)':'')}</option>`).join('')+'</optgroup>':''; }).join('');
   $('stages').value=S.edit?S.edit.id:''; }
 async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api/stage?id='+encodeURIComponent(id)); if(!c.id) return say('Non riesco ad aprire questa pista.');
