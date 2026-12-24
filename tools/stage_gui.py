@@ -3,7 +3,7 @@ or an open-world zone (click its centre, choose the side).
 usage: python tools/stage_gui.py      (opens http://127.0.0.1:8765 in the browser)
 ACSB_PORT=<port> uses another port, ACSB_NO_BROWSER=1 does not open the browser.
 Links that open the page ready to go: #zona=45.8155,11.966,3 (centre, km)  #prova=45.8095,11.9751;45.8283,11.9400"""
-import os, sys, json, re, threading, subprocess, webbrowser, urllib.parse, time
+import os, sys, json, math, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
@@ -55,6 +55,10 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #5a6370} .spin,.ph.on i{border-color:#fff3;border-top-color:var(--acc);animation:sp .8s linear infinite}
  .ph.ok i{border:solid #6fdd9b;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
  @keyframes sp{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.spin,.ph.on i{animation-duration:4s}}
+ .tp{margin-top:12px;padding:10px;background:var(--well);border-radius:9px} .tp h3{margin:0;font-size:14px;display:flex;justify-content:space-between;gap:8px} .tp h3 span{font-weight:400;color:var(--mut)} .tp p{margin:4px 0 0;font-size:13px;color:var(--mut)} .tp .seg{margin-top:8px} .tp .seg span{padding:6px 4px;font-size:13px}
+ .tp ol{list-style:none;margin:8px 0 0;padding:0} .tp li{display:flex;align-items:center;gap:7px;padding:4px 0;border-top:1px solid var(--line)} .tp li>div{flex:1;min-width:0;line-height:1.25} .tp li b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp li small{font-size:12.5px;color:var(--mut)}
+ .tp li button{flex:none;width:30px;height:30px;padding:0;font-size:14px;line-height:1}
+ .pn{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:2px solid #fff;color:#fff;font:700 12px/1 'Segoe UI',Arial,sans-serif;box-shadow:0 0 5px #0009}
  details+details{margin-top:12px} .res+details{margin-top:12px} summary{cursor:pointer;font-size:13px;color:var(--mut)}
  #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.4 Consolas,monospace;background:#0f1114;color:#a9e6a9;border-radius:7px;padding:9px;margin-top:7px;max-height:240px;overflow:auto}
  .res{margin-top:12px;font-size:13.5px;padding:11px;border-radius:7px} .res.ok{background:#1f3a2a;color:#c4f5d6} .res.err{background:#4a2020;color:#ffd0d0;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:6px;margin-bottom:9px} .res p{margin:5px 0 0} .card .res{margin-top:0}
@@ -69,10 +73,11 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  <section class="card"><h2><span class="num">1</span><span id="t1">Percorso</span></h2>
   <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova speciale</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
   <p class="edit" id="editing" hidden></p>
-  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>passaggi &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>In pista frecce gialle indicano la strada da fare; puoi girare anche nelle strade attorno.<br>Trascina i punti per correggerli, clic destro per toglierli.</p>
+  <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>tappe &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>In pista frecce gialle indicano la strada da fare; puoi girare anche nelle strade attorno.</p>
   <p class="hint m-zone">Giri dove vuoi, senza un percorso da seguire.<br><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
   <p class="hint m-fixed">Pista fatta a mano (es. circuito su ghiaccio): posizione e forma restano quelle del suo file. Qui puoi cambiare i testi e ricrearla.</p>
-  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button></div>
+  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button><button class="fix m-free" id="qadd" onclick="search(true)" title="Aggiunge il posto trovato come punto del percorso">Aggiungi</button></div>
+  <div class="tp m-free" id="tp" hidden></div>
   <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
   <div class="row"><button class="m-free" onclick="undo()">Annulla</button><button onclick="clearAll()">Ricomincia</button></div>
   <div class="stats m-stage"><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
@@ -116,7 +121,7 @@ L.control.layers({'Mappa':osm,'Satellite':sat,'Topografica':topo}).addTo(map);
 
 // ---- what is being drawn: every mode keeps its own points, texts, undo steps and stage being edited
 const FIELDS=['name','city','sub','len'], layer=L.layerGroup().addTo(map);
-const blank=()=>({pts:[],size:(ZONE_KM.includes(3)?3:ZONE_KM[0])*1000,hist:[],edit:null,form:{},touched:{},described:''});
+const blank=()=>({pts:[],tappe:[],add:'mid',line:null,size:(ZONE_KM.includes(3)?3:ZONE_KM[0])*1000,hist:[],edit:null,form:{},touched:{},described:''});
 const state={stage:blank(),zone:blank(),fixed:blank()};
 const TXT={stage:{t1:'Percorso',name:'Nome della prova',ph:"es. Pedavena - Croce d'Aune",sub:'Tratto',sph:"es. SP473 Via Croce d'Aune",go:'Crea la prova e installa in AC',other:'una prova nuova'},
            zone:{t1:'Zona',name:'Nome della zona',ph:'es. Maser open world',sub:'Sottotitolo',sph:'es. Colli Asolani',go:'Crea la zona e installa in AC',other:'una zona nuova'},
@@ -135,35 +140,58 @@ function show(m){
   if(S.edit) $('editing').innerHTML=`Stai modificando <b>${esc(S.edit.name)}</b>. Se cambi il nome diventa ${t.other}.`;
   redraw();
 }
-function change(f){ S.hist.push(JSON.stringify([S.pts,S.size])); f(); redraw(); }
-function undo(){ if(!S.hist.length) return; [S.pts,S.size]=JSON.parse(S.hist.pop()); redraw(); }
+function change(f){ S.hist.push(JSON.stringify([S.pts,S.size,S.tappe])); f(); redraw(); }
+function undo(){ if(!S.hist.length) return; [S.pts,S.size,S.tappe]=JSON.parse(S.hist.pop()); redraw(); }
 function clearAll(){ state[mode]=blank(); show(mode=='fixed'?'stage':mode); }
 function say(t){ $('say').textContent=t; $('say').hidden=!t; }
 
-function marker(p,color,title,fixed){ return L.marker(p,{draggable:!fixed,icon:L.divIcon({className:'',html:`<div class="pin" style="background:${color}"></div>`,iconSize:[18,18],iconAnchor:[9,9]})}).bindTooltip(title).addTo(layer); }
+const GREEN='#1f9d55', BLUE='#3d7be0', RED='#d9362f';
+function marker(p,color,title,fixed,txt){ return L.marker(p,{draggable:!fixed,icon:txt?L.divIcon({className:'',html:`<div class="pn" style="background:${color}">${txt}</div>`,iconSize:[24,24],iconAnchor:[12,12]}):L.divIcon({className:'',html:`<div class="pin" style="background:${color}"></div>`,iconSize:[18,18],iconAnchor:[9,9]})}).bindTooltip(title).addTo(layer); }
+// ---- stops: start, intermediate stops and finish of a stage; optional tour of a zone
+const stops=()=>mode=='zone'?S.tappe:S.pts;
+function stopLook(i,n){ if(mode=='zone') return [i?BLUE:GREEN,i+1,'Tappa '+(i+1)]; return i==0?[GREEN,'P','Partenza']:(i==n-1?[RED,'A','Arrivo']:[BLUE,i,'Tappa '+i]); }
+function stopPins(){ const Q=stops(); Q.forEach((p,i)=>{ const [c,t,n]=stopLook(i,Q.length), m=marker(p,c,n+': trascina per spostare, clic destro per togliere',false,t);
+  m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{Q[i]=[q.lat,q.lng];});}); m.on('contextmenu',()=>change(()=>{Q.splice(i,1);})); }); }
+function placeOf(p){      // where a new stop goes: on the leg of the drawn route nearest to it, or where it makes the shortest detour
+  const Q=stops(), l=S.line; if(l&&l.legs.length==Q.length-1){ let b=0,d=1e18; l.geom.forEach((g,i)=>{const v=map.distance(g,p); if(v<d){d=v;b=i;}});
+    if(d<400){ let at=0; for(let i=1;i<=b;i++) at+=map.distance(l.geom[i-1],l.geom[i]); let c=0; for(let k=0;k<l.legs.length;k++){ c+=l.legs[k]; if(at<=c||k==l.legs.length-1) return k+1; } } }
+  let b=Q.length-1, w=1e18; for(let i=1;i<Q.length;i++){ const v=map.distance(Q[i-1],p)+map.distance(p,Q[i])-map.distance(Q[i-1],Q[i]); if(v<w){w=v;b=i;} } return b; }
+function addPoint(p){
+  if(mode=='stage') change(()=>{ if(S.pts.length<2||S.add=='end') S.pts.push(p); else S.pts.splice(placeOf(p),0,p); });
+  else if(mode=='zone'){ if(!S.pts.length||S.add!='stop'){ change(()=>{S.pts=[p];}); viewZone(); } else if(!square(S.pts[0]).contains(p)) say('Questa tappa \u00e8 fuori dalla zona: scegli un punto dentro il quadrato.'); else change(()=>{S.tappe.push(p);}); } }
+function moveStop(i,d){ const Q=stops(), j=i+d; if(j<0||j>=Q.length) return; change(()=>{ [Q[i],Q[j]]=[Q[j],Q[i]]; }); }
+function dropStop(i){ change(()=>{ stops().splice(i,1); }); }
+function setAdd(v){ S.add=v; redraw(); const r=document.querySelector('#tp input:checked'); if(r) r.focus(); }
+function drawStops(){
+  const Q=stops(), n=Q.length, z=mode=='zone', box=$('tp'); box.hidden=mode=='fixed'||!S.pts.length; if(box.hidden) return; const l=S.line&&S.line.legs.length==n-1?S.line:null; let at=0;
+  if(z&&S.add!='stop') S.add='centre'; if(!z&&S.add!='end') S.add='mid';
+  const opt=z?[['centre','Sposta il centro'],['stop','Aggiunge una tappa']]:[['mid','Tappa intermedia'],['end','Nuovo arrivo']];
+  box.innerHTML=`<h3>${z?'Tappe (facoltative)':'Tappe'}<span>${l?num(l.legs.reduce((a,b)=>a+b,0)/1000,2)+' km':''}</span></h3>`
+    +(z?'<p>Un giro consigliato dentro la zona, segnato in pista da frecce gialle. Sei sempre libero di uscirne.</p>':(n<2?'':'<p>Trascina i punti sulla mappa per correggerli.</p>'))
+    +(z||n>1?`<div class="seg" role="radiogroup" aria-label="Il prossimo clic sulla mappa">${opt.map(([v,t])=>`<label><input type="radio" name="add" value="${v}"${S.add==v?' checked':''} onchange="setAdd('${v}')"><span>${t}</span></label>`).join('')}</div>`:'')
+    +(n?'<ol>'+Q.map((p,i)=>{ const [c,t,nm]=stopLook(i,n); if(l&&i) at+=l.legs[i-1]; const road=l&&l.names[i]; return `<li><span class="pn" style="background:${c}">${t}</span><div><b>${esc(road||nm)}</b><small>${road?nm+' \u00b7 ':''}${l?'km '+num(at/1000,2):p[0].toFixed(4)+', '+p[1].toFixed(4)}</small></div>`
+      +`<button onclick="moveStop(${i},-1)" aria-label="${nm}: sposta su"${i?'':' disabled'}>\u2191</button><button onclick="moveStop(${i},1)" aria-label="${nm}: sposta gi\u00f9"${i<n-1?'':' disabled'}>\u2193</button><button onclick="dropStop(${i})" aria-label="${nm}: togli">\u00d7</button></li>`; }).join('')+'</ol>':'');
+}
 function square(p){ const a=S.size/2/110574, o=S.size/2/(111320*Math.cos(p[0]*Math.PI/180)); return L.latLngBounds([p[0]-a,p[1]-o],[p[0]+a,p[1]+o]); }
 function redraw(){
-  const my=++seq; clearTimeout(descTimer); clearTimeout(profTimer); layer.clearLayers(); say(''); const P=S.pts;
-  $('tip').textContent={stage:['Fai clic sulla strada da cui parte la prova',"Ora fai clic sull'arrivo"][P.length],zone:P.length?'':"Fai clic dove deve partire l'auto"}[mode]||''; $('tip').hidden=!$('tip').textContent;
+  const my=++seq; S.line=null; clearTimeout(descTimer); clearTimeout(profTimer); layer.clearLayers(); say(''); const P=S.pts;
+  $('tip').textContent={stage:['Fai clic sulla strada da cui parte la prova',"Ora fai clic sull'arrivo"][P.length],zone:P.length?(S.add=='stop'?'Fai clic sulle strade del giro, una tappa dopo l\u2019altra':''):"Fai clic dove deve partire l'auto"}[mode]||''; $('tip').hidden=!$('tip').textContent;
   if(mode=='stage'){
-    P.forEach((p,i)=>{ const last=i==P.length-1&&i>0;
-      const m=marker(p,i==0?'#2ecc71':(last?'#e8413a':'#3d7be0'),i==0?'Partenza':(last?'Arrivo':'Passaggio '+i));
-      m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{P[i]=[q.lat,q.lng];});}); m.on('contextmenu',()=>change(()=>{P.splice(i,1);})); });
-    route(my);
+    stopPins(); route(my);
   }else if(P.length){
     const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#f5b400',weight:3,fillOpacity:.1,interactive:false}).addTo(layer):null;
     const m=marker(P[0],'#2ecc71',box?"Punto di partenza dell'auto":'Centro della pista',!box);
     if(box){ m.on('drag',e=>{const q=e.target.getLatLng(); box.setBounds(square([q.lat,q.lng]));}); m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{S.pts=[[q.lat,q.lng]];});});
-      m.on('contextmenu',()=>change(()=>{S.pts=[];})); describe(my,300); }
+      m.on('contextmenu',()=>change(()=>{S.pts=[];S.tappe=[];})); describe(my,300); stopPins(); if(S.tappe.length>1) route(my); }
   }
+  drawStops();
   if(mode=='zone') zoneInfo();
 }
 function view(){      // bring what is drawn into view
   if(!S.pts.length) return; const b=mode=='zone'?square(S.pts[0]):L.latLngBounds(S.pts);
   map.fitBounds(b,{padding:[50,50],maxZoom:16}); }
 function viewZone(){ const b=square(S.pts[0]), p=map.latLngToContainerPoint(b.getNorthEast()).x-map.latLngToContainerPoint(b.getSouthWest()).x; if(p<150||!map.getBounds().contains(b)) view(); }
-map.on('click',e=>{ const p=[e.latlng.lat,e.latlng.lng];
-  if(mode=='stage') change(()=>{S.pts.push(p);}); else if(mode=='zone'){ change(()=>{S.pts=[p];}); viewZone(); } });
+map.on('click',e=>addPoint([e.latlng.lat,e.latlng.lng]));
 
 // ---- zone: side, area
 function zoneInfo(){
@@ -177,12 +205,12 @@ $('sizes').addEventListener('change',e=>{ const v=+e.target.value; change(()=>{S
 // ---- stage: route and profile
 function setStats(l,g,m){ $('sLen').textContent=l; $('sGain').textContent=g; $('sMax').textContent=m; }
 async function route(my){
-  $('prof').hidden=true; const P=S.pts; if(P.length<2){ setStats('\u2013','\u2013','\u2013'); return; }
+  $('prof').hidden=true; const P=stops(), z=mode=='zone'; if(P.length<2){ setStats('\u2013','\u2013','\u2013'); return; }
   setStats('...','...','...');
   try{
     const r=await api('/api/route?c='+encodeURIComponent(P.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';'))); if(my!==seq) return;
     const g=r.routes[0], geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
-    L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95,interactive:false}).addTo(layer); setStats(num(g.distance/1000,2)+' km','...','...');
+    L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name)}; drawStops(); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
     describe(my,1200,geom[Math.floor(geom.length/2)]); profTimer=setTimeout(()=>profile(my,geom),900);
   }catch(e){ if(my===seq){ setStats('\u2013','\u2013','\u2013'); say('Percorso non trovato: sposta i punti su una strada, o riprova tra poco.'); } }
 }
@@ -203,8 +231,8 @@ function describe(my,wait,mid){
   const key=JSON.stringify(S.pts); if(S.described==key||['name','city','sub'].every(k=>S.touched[k])) return;
   descTimer=setTimeout(async()=>{ let r; try{ r=await api('/api/describe?p='+encodeURIComponent(key)+(mid?'&m='+encodeURIComponent(JSON.stringify(mid)):'')); }catch(e){return;} if(my!==seq||r.error) return;
     S.described=key; [['name',r.name],['city',r.city],['sub',r.subtitle]].forEach(([k,v])=>{ if(!S.touched[k]&&v!==undefined) $(k).value=v; }); },wait); }
-async function search(){ const q=$('q').value.trim(); if(!q) return; say('');
-  try{ const r=await api('/api/search?q='+encodeURIComponent(q)); if(r.length) map.setView([+r[0].lat,+r[0].lon],14); else say('Localit\u00e0 non trovata: '+q); }catch(e){ say('La ricerca non risponde: riprova tra poco.'); } }
+async function search(add){ const q=$('q').value.trim(); if(!q) return; say('');
+  try{ const r=await api('/api/search?q='+encodeURIComponent(q)); if(r.length){ const p=[+r[0].lat,+r[0].lon]; if(add===true&&mode!='fixed'){ addPoint(p); if(mode=='stage') view(); } else map.setView(p,14); } else say('Localit\u00e0 non trovata: '+q); }catch(e){ say('La ricerca non risponde: riprova tra poco.'); } }
 
 // ---- build
 const DATA=3, PH=[      // name, share of the bar, line of the log that ends it (the first three are downloaded side by side)
@@ -227,7 +255,7 @@ async function build(){
   if(mode=='zone'&&!S.pts.length) return say('Fai clic sulla mappa per scegliere il centro della zona.');
   if(!v('name')){ $('name').focus(); return say('Scrivi il nome qui sopra, al punto 2.'); }
   const body={type:mode=='fixed'?S.edit.type:(mode=='zone'?'zone':''),name:v('name'),city:v('city'),subtitle:v('sub'),points:S.pts,edit_id:S.edit?S.edit.id:null};
-  if(mode=='zone') body.size_m=S.size; if(mode=='stage') body.length=+$('len').value||null;
+  if(mode=='zone'){ body.size_m=S.size; body.tappe=S.tappe; if(S.tappe.length==1) return say('Per il giro servono almeno due tappe: aggiungine un\'altra o togli quella che c\'\u00e8.'); } if(mode=='stage') body.length=+$('len').value||null;
   $('go').disabled=true; let r; try{ r=await api('/api/build',body); }catch(e){ r={error:'Il programma non risponde: controlla che la sua finestra sia aperta.'}; }
   if(r.error){ $('go').disabled=false; return say(r.error); }
   attach(r.id,r.name); $('prog').scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -266,7 +294,7 @@ async function loadList(){ const r=await api('/api/stages'), g=[['Prove speciali
   $('stages').value=S.edit?S.edit.id:''; }
 async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api/stage?id='+encodeURIComponent(id)); if(!c.id) return say('Non riesco ad aprire questa pista.');
   const m=c.type=='zone'?'zone':(c.type?'fixed':'stage'), n=state[m]=blank();
-  n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
+  n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; n.tappe=c.tappe||[]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
   n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
 async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#6fdd9b':'#ff8a84'; if(!ok) $('acbox').open=true; }
 async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#ff8a84'; } else loadAc(); }
@@ -313,6 +341,10 @@ def check_request(d, old):
     if kind == 'zone':
         if len(pts) != 1: return 'Manca il centro della zona.'
         if d.get('size_m') not in [round(k * 1000) for k in ZONE_KM] + [(old or {}).get('size_m') or 0]: return 'Lato della zona non valido.'
+        tp, (la, lo), h = d.get('tappe') or [], pts[0], d['size_m'] / 2 - 40
+        if not all(pt(p) for p in tp) or len(tp) == 1: return 'Per il giro servono almeno due tappe.'
+        for k, p in enumerate(tp, 1):
+            if abs(p[0] - la) * 110574 > h or abs(p[1] - lo) * 111320 * math.cos(math.radians(la)) > h: return 'La tappa %d \u00e8 fuori dalla zona o troppo vicina al bordo: spostala verso il centro.' % k
     elif len(pts) < 2: return 'Servono almeno partenza e arrivo.'
     return ''
 
@@ -330,7 +362,8 @@ def make_cfg(d, sid, old):
                'year': time.localtime().tm_year, 'tags': ['free roam', 'open world', 'Italy', 'tarmac'] if kind == 'zone' else ['A2B', 'point to point', 'Italy', 'tarmac']}
     if kind == 'zone':
         if not old or old.get('size_m') != size or 'margin_m' not in old: cfg['margin_m'] = size // 2 + 700
-        cfg.update(type='zone', center=pts[0], size_m=size, waypoints=[pts[0]], finish=pts[0])
+        cfg.update(type='zone', center=pts[0], size_m=size, waypoints=[pts[0]], finish=pts[0]); cfg.pop('tappe', None)
+        if d.get('tappe'): cfg['tappe'] = d['tappe']
     elif kind == '':
         cfg['finish'] = pts[-1]
         if not old: cfg['margin_m'] = 1500

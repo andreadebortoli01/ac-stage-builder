@@ -108,18 +108,18 @@ for wid, w in WAYS.items():
         WNAME[(a, b)] = WNAME[(b, a)] = (t.get('name', ''), t.get('ref', ''), wid)
 
 
-def nearest_node(lat, lon):
-    return min(G, key=lambda n: (NODES[n][0] - lat) ** 2 + ((NODES[n][1] - lon) * 0.7) ** 2)
+def nearest_node(lat, lon, ok=None):
+    return min(ok or G, key=lambda n: (NODES[n][0] - lat) ** 2 + ((NODES[n][1] - lon) * 0.7) ** 2)
 
 
-def shortest(s, e):
+def shortest(s, e, ok=None):
     dist = {s: 0}; prev = {}; pq = [(0, s)]
     while pq:
         c, u = heapq.heappop(pq)
         if u == e: break
         if c > dist[u]: continue
         for v, w in G[u]:
-            if c + w < dist.get(v, 1e18): dist[v] = c + w; prev[v] = u; heapq.heappush(pq, (c + w, v))
+            if c + w < dist.get(v, 1e18) and (ok is None or v in ok): dist[v] = c + w; prev[v] = u; heapq.heappush(pq, (c + w, v))
     if e not in dist: raise SystemExit('No road connects two of the points on OpenStreetMap: move them onto the same road network')
     p = [e]
     while p[-1] != s: p.append(prev[p[-1]])
@@ -213,17 +213,42 @@ def zone_spine(ban=frozenset()):
     return best[1][0][::-1] + best[1][1][1:], best[2]
 
 
+def no_spurs(path):
+    """a stop put on a dead end, or on the first metres of a side street, makes the route go in and come straight back: that piece is
+    left out (a car cannot turn round on the spot, and the road would lie on itself)"""
+    p, n = [], 0
+    for v in path:
+        p.append(v)
+        while len(p) > 2 and p[-1] == p[-3]: del p[-2:]; n += 1
+    if n: print('route: %d there-and-back pieces left out (a stop on a dead end or on a side street)' % n)
+    e = [frozenset(x) for x in zip(p, p[1:])]
+    if len(set(e)) < len(e): print('WARNING: the route runs twice over the same road for %d m' % sum(math.dist(node_xz(a), node_xz(b)) for k, (a, b) in enumerate(zip(p, p[1:])) if e[k] in e[:k]))
+    return p
+
+
+def zone_tour():
+    """main road of an open world with stops ("tappe"): the tour through them, on the roads of the square"""
+    ok = {n for n in G if zone_out(*node_xz(n)) < -20}; at = [nearest_node(*t, ok) for t in TAPPE]; p = at[:1]
+    for a, b in zip(at, at[1:]): p += shortest(a, b, ok)[1:]
+    p = no_spurs(p)
+    if len(p) < 3 or sum(math.dist(node_xz(a), node_xz(b)) for a, b in zip(p, p[1:])) < 250: raise SystemExit('The stops are too close to each other: spread them along at least 300 m of road')
+    return p, p[0]
+
+
+TAPPE = [tuple(t) for t in CFG.get('tappe', [])] if ZONE else []
 FINISH = tuple(CFG['finish'])
 WP = ([tuple(CFG['approach'])] if CFG.get('approach') else []) + [tuple(p) for p in CFG['waypoints']] + [FINISH] + ([tuple(CFG['beyond'])] if CFG.get('beyond') else [])
 path = []
 if ZONE:
     WP = []; _ban = set()
-    for _ in range(30):          # over a flyover and then under it: the main road stays on the bridge, the road below is one of the others
+    if TAPPE: path, Z_MID = zone_tour()
+    for _ in range(0 if TAPPE else 30):          # over a flyover and then under it: the main road stays on the bridge, the road below is one of the others
         path, Z_MID = zone_spine(_ban); _x = crossings([node_xz(n) for n in path]); _m = path.index(Z_MID)
         if not _x: break
         _ban |= {frozenset(path[k:k + 2]) for k in [max(_x[0][:2], key=lambda k: (-lay(WAYS[WNAME[(path[k], path[k + 1])][2]]['tags']), abs(k - _m)))]}
 for a, b in zip(WP, WP[1:]):
     seg = shortest(nearest_node(*a), nearest_node(*b)); path += seg if not path else seg[1:]
+if not ZONE: path = no_spurs(path)
 
 
 def extend(path, metres, at_end=True):
@@ -3469,6 +3494,25 @@ def build_side_roads():
             add_node('SIDE_SKIRT_%03d' % k, Pk[used], Nk[used], Uk[used], inv, 'grass_dk', cast_shadows=False)
 
 
+def build_side_parapets():
+    """bridges of the side roads: a parapet on each edge where the ground is more than 1.2 m lower, open where another road joins"""
+    if not any(s_['bridge'] for s_ in SIDE_STRIPS): return
+    Q = np.concatenate([s_['q'] for s_ in SIDE_STRIPS] + [np.c_[CX, CZ]]); Y = np.concatenate([s_['y5'][2] for s_ in SIDE_STRIPS] + [H]); R = np.concatenate([np.maximum(s_['wl'], s_['wr']) for s_ in SIDE_STRIPS] + [HW])
+    own = np.concatenate([np.full(len(s_['q']), k) for k, s_ in enumerate(SIDE_STRIPS)] + [np.full(NS, -1)]); kd = cKDTree(Q); vis, phys = MB(), MB(); m = 0.0
+    for k, st in enumerate(SIDE_STRIPS):
+        n = len(st['q'])
+        if not st['bridge'] or n < 3: continue
+        for row, sg in ((slice(0, n), 1), (slice(n, 2 * n), -1)):
+            e = st['P'][row] + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 0.18 * sg; o = e + np.c_[st['lf'][:, 0], np.zeros(n), st['lf'][:, 1]] * 1.4 * sg
+            up = e[:, 1] - terrain_h(o[:, 0], o[:, 2]) > 1.2; d, j = kd.query(e[:, [0, 2]], k=min(24, len(Q)))
+            up &= ~((own[j] != k) & (d < R[j] + 0.4) & (np.abs(Y[j] - e[:, 1:2]) < 2.5)).any(1)
+            for r in np.split(np.arange(n), np.where(np.diff(up.astype(int)) != 0)[0] + 1):
+                if not up[r[0]] or len(r) < 2: continue
+                wall_prism(vis, e[r], -0.9, 0.95, 0.3); wall_prism(phys, e[r], -0.3, 1.2, 0.3); m += float(np.linalg.norm(np.diff(e[r], axis=0), axis=1).sum())
+    if vis.nv: put_mesh('SIDE_PARAPETS', vis, 'plinth'); put_mesh('1WALL_SIDE_PARAPETS', phys, 'plinth', cast_shadows=False, renderable=False)
+    print('parapets on the bridges of the side roads: %.0f m' % m)
+
+
 def side_mouths(margin=0.0):
     """course samples where a side road joins: (NS, 2) left, right"""
     acc = np.zeros((NS, 2), bool)
@@ -3553,7 +3597,8 @@ def panel(mb, c, f, w, h, y0, facing_dir):
 
 
 def build_furniture():
-    if not ZONE: build_signs(); build_arrows()
+    if not ZONE: build_signs()
+    if not ZONE or TAPPE: build_arrows()
     # AC dummies
     for k in range(4):
         i = max(I_START - 2 - k * 4, 0)
@@ -3957,7 +4002,7 @@ IS_FIXED=0
         for w_, q in sorted(ZONE_LINES, key=lambda e: side_hw(WAYS[e[0]]['tags'])):
             c = WAYS[w_]['tags']['highway']; m_ = c.startswith(('motorway', 'trunk', 'primary', 'secondary', 'tertiary'))
             d.line([((x - minx) / SC + MG, (z - minz) / SC + MG) for x, z in q], fill=(255, 255, 255, 255) if c != 'track' else (205, 205, 205, 255), width=(6 if m_ else 2 if c in ('track', 'service') else 4) + more, joint='curve')
-    net(d, 0); d.line(pts, fill=(255, 255, 255, 255) if ZONE else (255, 205, 30, 255), width=8, joint='curve')
+    net(d, 0); d.line(pts, fill=(255, 205, 30, 255) if TAPPE or not ZONE else (255, 255, 255, 255), width=8, joint='curve')
     im.save(os.path.join(OUT, 'map.png'))
     ol = Image.new('RGBA', im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(ol)
     if ZONE: net(d, 2)
@@ -4132,7 +4177,7 @@ def main():
     build_rocks()
     build_pads()
     build_roundabout_islands()
-    build_bridges()
+    build_bridges(); build_side_parapets()
     build_osm_barriers()
     build_zone_blocks() if ZONE else build_end_blocks()
     build_boundary()
