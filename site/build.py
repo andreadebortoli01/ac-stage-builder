@@ -1,84 +1,159 @@
-"""project page (docs/) from finished builds, one page for each language of site/texts.py.
-  python site/build.py <pictures.json>
-pictures.json: {"root": folder of the work folders, "hero": [work, stage, photo], "stages": [[work, stage, [photos], file name, title], ...],
-                "zone": [work, zone, [photo, photo], log of the build], "arrow": picture, "creator": picture}      photo = number of tools/cover.py --shots, or a file"""
-import sys, os, re, json, html, shutil
+"""project page (docs/): one page for each language of site/texts.py, from site/template.html, site/pictures.json and the finished tracks.
+  python site/build.py                  pages only: pictures and numbers stay as they are where nothing new is found
+  python site/build.py --shots          also takes the pictures again with the renderer of the program (site/shots.py; needs OpenGL 3.3)
+  python site/build.py --cameras        only prints where every camera stands, to take the same view in the game
+The finished tracks are looked for in build/tracks of ACSB_HOME (without it: of this folder). A track that is not there keeps what
+site/numbers.json and docs/img already have, so the pages can always be built again.
+
+site/pictures.json: "hero" ("file_of" = the stage of the height profile under it), "compare", "zone" and "stages" (id of the track, name of its files, title, "first" = the photo shown first, "photos").
+A picture is   {"camera": [...]}                                               taken by --shots; the camera is explained in site/shots.py
+          or   {"file": "cevo_1.png", "origin": "game" or "render", "km": 2.98}      a file of "folder" (from site/, or an absolute path; --folder <path> wins)
+A file wins over the camera. "origin" is what the caption says, and it is kept in numbers.json next to the picture it belongs to: if a file is not
+there the old picture stays, with its own caption. "compare" lays the data of the program over its picture, seen by "camera": a screenshot
+of the game must be taken from that very camera (see --cameras) and say "matched": true."""
+import sys, os, re, json, html
 import numpy as np
-from PIL import Image
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from PIL import Image, ImageDraw, ImageFont
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from texts import LANGS, T
 
-HERE = os.path.dirname(os.path.abspath(__file__)); DOCS = os.path.join(os.path.dirname(HERE), 'docs'); IMG = os.path.join(DOCS, 'img'); URL = 'https://andreadebortoli01.github.io/ac-stage-builder/'
-C = json.load(open(sys.argv[1], encoding='utf8')); R = C['root']; esc = html.escape
-trk = lambda w, s: os.path.join(R, w, 'build', 'tracks', s)
+REPO = os.path.dirname(HERE); DOCS = os.path.join(REPO, 'docs'); IMG = os.path.join(DOCS, 'img'); URL = 'https://andreadebortoli01.github.io/ac-stage-builder/'; GIT = 'https://github.com/andreadebortoli01/ac-stage-builder'; CSP = 'https://acstuff.club/patch/'
+TRACKS = os.path.join(os.environ.get('ACSB_HOME') or REPO, 'build', 'tracks'); C = json.load(open(os.path.join(HERE, 'pictures.json'), encoding='utf8')); NUM = os.path.join(HERE, 'numbers.json')
+N = json.load(open(NUM, encoding='utf8')) if os.path.exists(NUM) else dict(stages={}, zone={}, pictures={}); esc = html.escape
+FOLDER = os.path.join(HERE, sys.argv[sys.argv.index('--folder') + 1] if '--folder' in sys.argv else C.get('folder', 'shots')); trk = lambda s: os.path.join(TRACKS, s); built = lambda s: os.path.exists(trk(s) + '_centerline.npz')
 for l in LANGS: assert T[l].keys() == T['en'].keys(), l
-if os.path.isdir(IMG): shutil.rmtree(IMG)
-os.makedirs(IMG)
+def tie(v): return re.sub(r'(\d) (?=(km|m|cm)\b)', '\\1\u00a0', v) if isinstance(v, str) else {k: tie(q) for k, q in v.items()} if isinstance(v, dict) else tuple(map(tie, v))          # no line break between a number and its unit
+T = tie(T)
+SIZES = dict(photo=(1280, 800, 320), wide=(1920, 1200)); kept = []; used = {'creator': (1400, 800)}
 
 
-def pic(src, name, size=(1280, 720), q=80):
-    im = Image.open(src).convert('RGB'); im = im if im.size == size or size is None else im.resize(size, Image.LANCZOS); im.save(os.path.join(IMG, name + '.webp'), quality=q, method=6)
-    return name
-
-
-def shot(w, s, k): return '%s_photo_%d.jpg' % (trk(w, s), k) if isinstance(k, int) else os.path.join(R, k)
+# ---- numbers of the tracks
 def path(x, y): return 'M' + 'L'.join('%.1f %.1f' % p for p in zip(x, y))
-def num(v, lang, d=0): t = '%.*f' % (d, v); return t if lang == 'en' else t.replace('.', ',')
 
 
-def load(w, s):
-    d = np.load(trk(w, s) + '_centerline.npz'); a, b = int(d['I_START']), int(d['I_FINISH']) + 1; X, Z, H, S = (d[c][a:b].astype(float) for c in ('CX', 'CZ', 'H', 'S')); S = S - S[0]
-    r = open(trk(w, s) + '_roads_report.txt', encoding='utf8').read()
+def numbers(s):
+    d = np.load(trk(s) + '_centerline.npz'); a, b = int(d['I_START']), int(d['I_FINISH']) + 1; X, Z, H, S = (d[c][a:b].astype(float) for c in ('CX', 'CZ', 'H', 'S')); S = S - S[0]; r = open(trk(s) + '_roads_report.txt', encoding='utf8').read()
     g = lambda n: [float(v) for v in re.search(re.escape(n) + r'\s+([\d.]+) km driven:\s+(\d+) interruptions \((\d+) m\),\s+(\d+) steps over 3 cm \(highest (\d+) cm\)', r).groups()]
-    return X, Z, H, S, g('course'), g('side roads, middle')
+    m = min(340 / max(np.ptp(X), 1), 210 / max(np.ptp(Z), 1)); x = 180 + (X - (X.min() + X.max()) / 2) * m; z = 115 + (Z - (Z.min() + Z.max()) / 2) * m; i = np.r_[np.arange(0, len(X), 12), len(X) - 1]; q = np.linspace(0, S[-1], 160); f = lambda v, n: [round(float(k), n) for k in np.interp(q, S, v)]
+    return dict(km=round(S[-1] / 1000, 3), up=round(float(np.maximum(np.diff(H), 0).sum()), 1), low=round(float(H.min()), 1), high=round(float(H.max()), 1), plan=path(x[i], z[i]), h=f(H, 1), x=f(x, 1), z=f(z, 1), course=g('course'), side=g('side roads, middle'))
 
 
-stages = []
-for w, s, ks, f, title in C['stages']:
-    X, Z, H, S, course, side = load(w, s); names = [pic(shot(w, s, k), '%s_%d' % (f, i + 1)) for i, k in enumerate(ks)]
-    m = min(340 / max(np.ptp(X), 1), 210 / max(np.ptp(Z), 1)); x = 180 + (X - (X.min() + X.max()) / 2) * m; z = 115 + (Z - (Z.min() + Z.max()) / 2) * m; i = np.r_[np.arange(0, len(X), 6), len(X) - 1]; k = np.unique(np.linspace(0, len(X) - 1, 90).astype(int))
-    y = 78 - (H - H.min()) / max(np.ptp(H), 60) * 66; px = S / S[-1] * 400
-    stages.append(dict(f=f, title=title, names=names, X=x, Z=z, i=i, S=S, H=H, up=np.maximum(np.diff(H), 0).sum(), course=course, side=side, line=path(px[i], y[i]), pts=json.dumps([[round(S[j] / 1000, 2), round(H[j]), round(x[j], 1), round(z[j], 1)] for j in k], separators=(',', ':'))))
-pic(shot(*C['hero']), 'hero', (1920, 1080), 82); pic(os.path.join(R, C['arrow']), 'arrow'); pic(os.path.join(R, C['creator']), 'creator', None, 88)
-w, s, ks, log = C['zone']; pic(shot(w, s, ks[0]), 'zone_1', (1920, 1080), 82); pic(shot(w, s, ks[1]), 'zone_2')
-h = next(q for q in stages if q['f'] == C['hero'][3]) if len(C['hero']) > 3 else stages[0]          # the photo of the top ends on the height profile of that stage
-_, _, H, S, _, _ = load(*C['hero'][:2]); i = np.r_[np.arange(0, len(H), 8), len(H) - 1]; ey = 88 - (H - H.min()) / max(np.ptp(H), 60) * 80; ex = S / S[-1] * 1000; l_ = path(ex[i], ey[i])
-EDGE = '<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><path class="a" d="%sL1000 101L0 101Z"/><path class="l" pathLength="1" d="%s"/></svg>' % (l_, l_)
-qa = json.load(open(trk(w, s) + '_qa.json')); d = np.load(trk(w, s) + '_centerline.npz'); x0, x1, z0, z1 = qa['zone']; u = 600 / (x1 - x0); f = lambda q: path((q[:, 0] - x0) * u, (q[:, 1] - z0) * u); main = f(np.c_[d['CX'], d['CZ']][::5])
-ZMAP = '<svg viewBox="-6 -6 612 612" aria-hidden="true">' + ''.join('<path d="%s" stroke-width="%s"/>' % (f(q[np.r_[np.arange(0, len(q), 4), len(q) - 1]]), 1.8 if a < 2.4 else 2.8) for q, a in ((np.array(r['q']), r['wdt']) for r in qa['side_roads']) if len(q) > 1) \
-    + '<path class="m0" d="%s" stroke-width="11"/><path class="m" d="%s" stroke-width="5.5"/></svg>' % (main, main)
-km = float(re.search(r'zone: .*? ([\d.]+) km of roads', open(os.path.join(R, log), encoding='utf8').read())[1]); km2 = (x1 - x0) * (z1 - z0) / 1e6
-# drawings of the four steps, in the manner of a roadbook: the ball is where you are, the arrow where you go
-TULIP = ['<path class="tt" d="M20 40H80M50 66V22"/><path class="tl" d="M50 84V56Q50 40 66 40H76"/><circle class="tf" cx="50" cy="86" r="8"/><path class="tf" d="M74 28L94 40L74 52Z"/>',
-         '<path class="tt" d="M22 14H78M22 28H78M22 42H78"/><path class="tl" d="M50 8V66"/><circle class="tf" cx="50" cy="10" r="8"/><path class="tf" d="M36 64H64L50 86Z"/><path class="tt" d="M20 92H80"/>',
-         '<path class="tl" d="M24 86H62Q78 86 78 73Q78 60 62 60H40Q26 60 26 47Q26 34 40 34H66"/><circle class="tf" cx="22" cy="86" r="8"/><path class="tf" d="M64 20L88 34L64 48Z"/>',
-         '<path class="tt" d="M20 62L80 42"/><path class="tl" d="M50 84V26"/><circle class="tf" cx="50" cy="86" r="8"/><path class="tf" d="M36 28H64L50 6Z"/>']
-tpl = open(os.path.join(HERE, 'template.html'), encoding='utf8').read(); order = ['en'] + [l for l in LANGS if l != 'en']
-at = lambda l: URL + ('' if l == 'en' else l + '/')
+def zone(s):
+    qa = json.load(open(trk(s) + '_qa.json')); d = np.load(trk(s) + '_centerline.npz'); x0, x1, z0, z1 = qa['zone']; u = 600 / (x1 - x0); f = lambda q: path((q[:, 0] - x0) * u, (q[:, 1] - z0) * u); main = f(np.c_[d['CX'], d['CZ']][::5])
+    roads = ''.join('<path d="%s" stroke-width="%s"/>' % (f(q[np.r_[np.arange(0, len(q), 8), len(q) - 1]]), 1.8 if a < 2.4 else 2.8) for q, a in ((np.array(r['q']), r['wdt']) for r in qa['side_roads']) if len(q) > 1)
+    ui = json.load(open(os.path.join(trk(s), 'ui', 'ui_track.json'), encoding='utf8'))
+    return dict(id=s, km=round(float(ui['length']) / 1000, 2), houses=len(qa['buildings']), km2=round((x1 - x0) * (z1 - z0) / 1e6, 2), map='<svg viewBox="-6 -6 612 612" aria-hidden="true">%s<path class="m0" d="%s" stroke-width="11"/><path class="m" d="%s" stroke-width="5.5"/></svg>' % (roads, main, main))
+
+
+for q in C['stages']:
+    if built(q['id']): N['stages'][q['file']] = numbers(q['id'])
+    elif q['file'] in N['stages']: kept.append('numbers of ' + q['file'])
+    else: sys.exit('no build and no numbers for ' + q['id'])
+if built(C['zone']['id']): N['zone'] = zone(C['zone']['id'])
+else: kept.append('numbers of the zone')
+
+
+# ---- pictures: (name, track, what pictures.json says, sizes)
+L = [('hero', C['hero']['id'], C['hero'], 'wide'), ('compare', C['compare']['id'], C['compare'], 'wide'), ('zone', C['zone']['id'], C['zone'], 'wide')]
+for q in C['stages']: L += [('%s_%d' % (q['file'], i + 1), q['id'], p, 'photo') for i, p in enumerate(q['photos'])]
+os.makedirs(IMG, exist_ok=True); fname = lambda n, w: os.path.join(IMG, '%s-%d.webp' % (n, w)); todo = {}
+
+
+def save(im, name, kind, q=76):
+    im = im.convert('RGB'); w, h = im.size
+    if w * 9 > h * 16: im = im.crop(((w - h * 16 // 9) // 2, 0, (w + h * 16 // 9) // 2, h))          # everything is 16:9
+    elif w * 9 < h * 16: im = im.crop((0, (h - w * 9 // 16) // 2, w, (h + w * 9 // 16) // 2))
+    for s in SIZES[kind]: im.resize((s, s * 9 // 16), Image.LANCZOS).save(fname(name, s), quality=q, method=6)
+
+
+if '--cameras' in sys.argv:
+    import shots
+    for name, tid, p, kind in L:
+        if 'camera' in p and built(tid):
+            d = dict(np.load(trk(tid) + '_centerline.npz')); e, f = shots.camera(d, p['camera']); print('%-12s %-24s eye %8.1f %7.1f %8.1f   direction %6.3f %6.3f %6.3f   heading %3.0f, pitch %5.1f deg' % (name, tid, *e, *f, np.degrees(np.arctan2(f[0], -f[2])) % 360, np.degrees(np.arcsin(f[1]))))
+    print('axes of the track file: x east, y up, z south; heading clockwise from north; field of view 58 deg across, 34.6 deg up and down (16:9)'); sys.exit()
+
+for name, tid, p, kind in L:
+    used[name] = SIZES[kind]; src = os.path.join(FOLDER, p['file']) if 'file' in p else ''
+    if src and p.get('origin') not in ('game', 'render'): sys.exit('%s: "origin" must be "game" or "render"' % name)
+    if name == 'compare' and p.get('origin') == 'game' and not p.get('matched'): sys.exit('compare: a screenshot must be taken from the camera of the data; then write "matched": true')
+    if src and os.path.exists(src):
+        im = Image.open(src)
+        if im.width < SIZES[kind][0]: print('%s: %s is only %d pixels wide, better %d' % (name, p['file'], im.width, SIZES[kind][0]))
+        save(im, name, kind); N['pictures'][name] = dict(origin=p['origin'], km=p.get('km', p['camera'][0] if 'camera' in p and tid != C['zone']['id'] else None))
+    elif 'camera' in p and not src and '--shots' in sys.argv and built(tid): todo.setdefault(tid, []).append((name, p, kind))
+    elif name in N['pictures'] and all(os.path.exists(fname(name, s)) for s in SIZES[kind]): kept.append(name + (' (%s not found)' % p['file'] if src else ''))
+    else: sys.exit('%s: no picture yet (run with --shots, or put the file in %s)' % (name, FOLDER))
+used['data'] = SIZES['wide']
+if '--shots' in sys.argv and built(C['compare']['id']): todo.setdefault(C['compare']['id'], []).append(('data', C['compare'], 'data'))
+for tid, jobs in todo.items():
+    import shots
+    for (name, p, kind), im in zip(jobs, shots.take(tid, [(p['camera'], (1600, 900) if kind == 'photo' else (1920, 1080), kind) for _, p, kind in jobs])):
+        save(im, name, 'wide' if kind == 'data' else kind, 84 if kind == 'data' else 76)
+        if kind != 'data': N['pictures'][name] = dict(origin='render', km=p['camera'][0] if tid != C['zone']['id'] else None)
+    print('pictures of', tid, ', '.join(j[0] for j in jobs), flush=True)
+im = Image.open(os.path.join(HERE, C['creator'])).convert('RGB'); CREATOR = im.size
+for s in used['creator']: im.resize((s, im.height * s // im.width), Image.LANCZOS).save(fname('creator', s), quality=86, method=6)
+want = {'%s-%d.webp' % (n, s) for n, w in used.items() for s in w}; [os.remove(os.path.join(IMG, f)) for f in os.listdir(IMG) if f not in want]; N['pictures'] = {k: v for k, v in N['pictures'].items() if k in used}
+json.dump(N, open(NUM, 'w', encoding='utf8', newline='\n'), indent=0, ensure_ascii=False)
+
+
+# ---- height profiles
+def profile(q, w, top, height, least=60): h = np.array(q['h']); return path(np.linspace(0, w, len(h)), top + height - (h - q['low']) / max(q['high'] - q['low'], least) * height)
+def at(q, km): i = km / q['km'] * (len(q['h']) - 1); return [float(np.interp(i, range(len(q['h'])), q[c])) for c in 'xzh']
+
+
+HQ = N['stages'][C['hero']['file_of']]; l_ = profile(HQ, 1000, 6, 86); EDGE = '<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><path class="a" d="%sL1000 101L0 101Z"/><path class="l" d="%s"/></svg>' % (l_, l_)
+
+# ---- picture for the links on the social networks, from the hero
+W, H = 1280, 640; im = Image.open(fname('hero', 1920)).convert('RGB').resize((2 * W, 1440), Image.LANCZOS).crop((0, 80, 2 * W, 80 + 2 * H)); g = ImageDraw.Draw(im); h = np.array(HQ['h']); y = 452 - (h - HQ['low']) / max(HQ['high'] - HQ['low'], 60) * 74; P = list(zip(np.linspace(-8, 2 * W + 8, len(h)), 2 * y))
+g.polygon([*P, (2 * W, 2 * H), (0, 2 * H)], fill='#15181b'); g.line(P, fill='#ffd21e', width=13, joint='curve'); im = im.resize((W, H), Image.LANCZOS); g = ImageDraw.Draw(im); f = ImageFont.truetype(os.path.join(DOCS, 'fonts', 'archivo.woff2'), 57); f.set_variation_by_axes([850, 116]); g.text((56, 548), T['en']['h1'], font=f, fill='white', anchor='ls')
+f = ImageFont.truetype(os.path.join(DOCS, 'fonts', 'archivo.woff2'), 29); f.set_variation_by_axes([700, 108]); g.text((108, 601), 'AC Stage Builder', font=f, fill='#ffd21e', anchor='ls'); logo = Image.open(os.path.join(DOCS, 'logo.png')).convert('RGBA').resize((40, 40), Image.LANCZOS); im.paste(logo, (56, 571), logo)
+im.save(os.path.join(DOCS, 'social-preview.jpg'), quality=88)
+
+# ---- pages
+tpl = open(os.path.join(HERE, 'template.html'), encoding='utf8').read(); order = ['en'] + [l for l in LANGS if l != 'en']; addr = lambda l: URL + ('' if l == 'en' else l + '/')
 for lang in LANGS:
-    t = T[lang]; root = '' if lang == 'en' else '../'; n = lambda v, d_=0: num(v, lang, d_); cards, tabs, rows = [], [], []
-    for k, q in enumerate(stages):
-        place, words = t['st'][q['f']]; X, Z, i, H, S = q['X'], q['Z'], q['i'], q['H'], q['S']; out = path(X[i], Z[i]); title = esc(q['title'])
-        tabs.append('<button role="tab" id="t%d" aria-controls="p%d" type="button"><span><b>%s</b><span>%s km</span></span><svg viewBox="0 0 360 230" aria-hidden="true"><path style="stroke-width:14" d="%s"/></svg></button>' % (k, k, title, n(S[-1] / 1000, 2), out))
-        th = ''.join('<button type="button" data-big="%simg/%s.webp" aria-pressed="%s" aria-label="%s %d, %s"><img src="%simg/%s.webp" width="320" height="180" alt="" loading="lazy"></button>' % (root, f, 'true' if j == 0 else 'false', t['photo'], j + 1, title, root, f) for j, f in enumerate(q['names']))
+    t = T[lang]; root = '' if lang == 'en' else '../'; num = lambda v, d=0: ('%.*f' % (d, v)).replace('.', '.' if lang == 'en' else ','); cards, tabs, rows = [], [], []
+    org = lambda n: t[N['pictures'][n]['origin']]; src = lambda n, w: '%simg/%s-%d.webp' % (root, n, w); srcset = lambda n, ws: ', '.join('%s %dw' % (src(n, w), w) for w in ws)
+    for k, c in enumerate(C['stages']):
+        q = N['stages'][c['file']]; place, words = t['st'][c['file']]; title = esc(c['title']); names = ['%s_%d' % (c['file'], i + 1) for i in range(len(c['photos']))]; one = c.get('first', 1) - 1; km = [N['pictures'][n].get('km') for n in names]
+        cap = [('km %s. ' % num(m, 1) if m is not None else '') + org(n) + '.' for n, m in zip(names, km)]
+        tabs.append('<button role="tab" id="t%d" aria-controls="p%d" type="button"><span><b>%s</b><span>%s km</span></span><svg viewBox="0 0 360 230" aria-hidden="true"><path d="%s"/></svg></button>' % (k, k, title, num(q['km'], 1), q['plan']))
+        th = ''.join('<button type="button" data-n="%d" data-big="%s" data-set="%s" data-cap="%s"%s aria-pressed="%s" aria-label="%s %d, %s"><img src="%s" width="320" height="180" alt="" loading="lazy">%s</button>' % (i, src(n, 1280), srcset(n, (1280, 800)), esc(cap[i]), '' if km[i] is None else ' data-km="%s"' % km[i], 'true' if i == one else 'false', t['photo'], i + 1, title, src(n, 320), '' if km[i] is None else '<b>%d</b>' % (i + 1)) for i, n in enumerate(names))
+        pins = [(i + 1, m, *at(q, m)) for i, m in enumerate(km) if m is not None]; span = max(q['high'] - q['low'], 60); step = next(s for s in (.5, 1, 2, 5, 10) if q['km'] / s <= 10)
+        dots = ''.join('<g data-n="%d"><circle cx="%.1f" cy="%.1f" r="13"/><text x="%.1f" y="%.1f">%d</text></g>' % (i - 1, x, z, x, z + 5.5, i) for i, m, x, z, h in pins)
+        flags = ''.join('<button type="button" tabindex="-1" data-n="%d" style="left:%.2f%%;bottom:%.1f%%">%d</button>' % (i - 1, m / q['km'] * 100, (h - q['low']) / span * 70 + 7, i) for i, m, x, z, h in pins)
+        ticks = ''.join('<span style="left:%.2f%%">%s</span>' % (v / q['km'] * 100, num(v, 1 if step < 1 else 0)) for v in np.arange(step, q['km'] * .96, step)); line = profile(q, 1000, 23, 70)
+        pts = json.dumps([q['km'], q['h'], q['x'], q['z']], separators=(',', ':'))
         cards.append(f'''<article class="stage" role="tabpanel" id="p{k}" aria-labelledby="t{k}">
- <div class="view"><img src="{root}img/{q['names'][0]}.webp" width="1280" height="720" alt="{title}" loading="lazy"><div class="thumbs">{th}</div></div>
+ <div class="view"><img src="{src(names[one], 1280)}" srcset="{srcset(names[one], (1280, 800))}" sizes="(max-width:1000px) 100vw, 62vw" width="1280" height="720" alt="{title}, {esc(place)}" loading="lazy"><p class="cap">{esc(cap[one])}</p><div class="thumbs">{th}</div></div>
  <div class="card"><h3>{title}</h3><p>{esc(place)}</p><p class="words">{esc(words)}</p>
-  <svg class="plan" viewBox="0 0 360 230" role="img" aria-label="{title}: {t['start']}, {t['finish']}"><path d="{out}"/><circle class="s" cx="{X[0]:.1f}" cy="{Z[0]:.1f}" r="8"/><circle class="f" cx="{X[-1]:.1f}" cy="{Z[-1]:.1f}" r="8"/><circle class="here" r="8"/></svg>
-  <dl><div><dt>{t['length']}</dt><dd>{n(S[-1] / 1000, 2)} km</dd></div><div><dt>{t['climb']}</dt><dd>{n(q['up'])} m</dd></div><div><dt>{t['low']}</dt><dd>{n(H.min())} m</dd></div><div><dt>{t['high']}</dt><dd>{n(H.max())} m</dd></div></dl>
-  <div class="prof" data-p='{q['pts']}'><svg viewBox="0 0 400 84" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="{q['line']}L400 84L0 84Z"/><path class="l" d="{q['line']}"/></svg><i></i><output></output></div></div>
+  <svg class="plan" viewBox="0 0 360 230" role="img" aria-label="{title}: {t['start']}, {t['finish']}"><path d="{q['plan']}"/><circle class="s" cx="{q['x'][0]}" cy="{q['z'][0]}" r="8"/><circle class="f" cx="{q['x'][-1]}" cy="{q['z'][-1]}" r="8"/>{dots}<circle class="here" r="9"/></svg>
+  <dl><div><dt>{t['length']}</dt><dd>{num(q['km'], 2)} km</dd></div><div><dt>{t['climb']}</dt><dd>{num(q['up'])} m</dd></div><div><dt>{t['low']}</dt><dd>{num(q['low'])} m</dd></div><div><dt>{t['high']}</dt><dd>{num(q['high'])} m</dd></div></dl></div>
+ <div class="prof" data-p='{pts}'><output data-hint="{esc(t['hint'])}">{esc(t['hint'])}</output>
+  <div class="run"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="{line}L1000 100L0 100Z"/><path class="l" d="{line}"/></svg><i></i><input type="range" min="0" max="159" value="0" aria-label="{esc(t['profile'])}, {title}">{flags}</div>
+  <div class="ticks" aria-hidden="true"><span class="u">km</span>{ticks}</div></div>
 </article>''')
-        cell = lambda v: ('<span class="z">0</span>' if not v[1] else t['total'].format(n=n(v[1]), m=n(v[2]))) + '</td><td>' + ('<span class="z">0</span>' if not v[3] else t['highest'].format(n=n(v[3]), m=n(v[4])))
-        rows.append('<tr><th scope="row">%s</th><td>%s km</td><td>%s</td><td>%s km</td><td>%s</td></tr>' % (title, n(q['course'][0]), cell(q['course']), n(q['side'][0]), cell(q['side'])))
-    V = {k: esc(v) for k, v in t.items() if isinstance(v, str)}; V['langlabel'] = V.pop('lang')
-    V.update({'nav%d' % k: esc(v) for k, v in enumerate(t['nav'])}); V.update({'th%d' % k: esc(v) for k, v in enumerate(t['th'])})
-    V.update(lang=lang, url=at(lang), root=root, edge=EDGE, tabs=''.join(tabs), cards='\n'.join(cards), rows='\n'.join(rows), zmap=ZMAP, world=esc(t['world'].format(km2=n(km2))), worldp=esc(t['worldp'].format(km=n(km), houses=n(len(qa['buildings'])))),
-             steps=''.join('<li><span>%d</span><svg viewBox="0 0 100 100" aria-hidden="true">%s</svg><div><h3>%s</h3><p>%s</p></div></li>' % (k + 1, TULIP[k], esc(a), esc(b)) for k, (a, b) in enumerate(t['steps'])),
-             dl=''.join('<li><b>%s</b><span>%s</span></li>' % (esc(a), esc(b)) for a, b in t['dl']), el=''.join('<li><b>%s</b><span>%s</span></li>' % (esc(a), esc(b)) for a, b in t['el']),
-             sourcep=esc(t['sourcep']).format(url='<code>http://127.0.0.1:8765</code>', readme='<a href="https://github.com/andreadebortoli01/ac-stage-builder#readme">README</a>'),
+        cell = lambda v: '<b>%s</b><br>%s<br>%s' % (esc(t['driven'].format(km=num(v[0]))), esc(t['gaps'].format(n=num(v[1])) + (' ' + t['total'].format(m=num(v[2])) if v[1] else '')), esc(t['bumps'].format(n=num(v[3])) + (' ' + t['highest'].format(m=num(v[4])) if v[3] else '')))
+        rows.append('<tr><th scope="row">%s</th><td>%s</td><td>%s</td></tr>' % (title, cell(q['course']), cell(q['side'])))
+    V = {k: esc(v) for k, v in t.items() if isinstance(v, str)}; V['langlabel'] = V.pop('lang'); li = lambda q: ''.join('<li><b>%s</b><span>%s</span></li>' % (esc(a), esc(b)) for a, b in q); Z = N['zone']
+    V.update({'nav%d' % k: esc(v) for k, v in enumerate(t['nav'])}); V.update({'th%d' % k: esc(v) for k, v in enumerate(t['th'])}); V.update({n + 'cap': esc('%s. %s.' % (t[k], org(n))) for n, k in (('hero', 'heroplace'), ('compare', 'cmpplace'), ('zone', 'worldplace'))})
+    V.update({n + 'img': 'src="%s" srcset="%s" sizes="%s" width="1920" height="1080"' % (src(n, 1920), srcset(n, (1920, 1200)), '(max-width:760px) 60vw, 100vw') for n in ('hero', 'compare', 'data', 'zone')})
+    V.update(lang=lang, url=addr(lang), root=root, edge=EDGE, tabs=''.join(tabs), cards='\n'.join(cards), rows='\n'.join(rows), zmap=Z['map'], world=esc(t['world'].format(km2=num(Z['km2']))), worldp=esc(t['worldp'].format(km=num(Z['km']), houses=num(Z['houses']))),
+             creatorimg='src="%s" srcset="%s" sizes="(max-width:1000px) 100vw, 760px" width="%d" height="%d"' % (src('creator', 1400), srcset('creator', (1400, 800)), 1400, CREATOR[1] * 1400 // CREATOR[0]), code=lang.upper(), git=GIT,
+             steps=''.join('<li><h3>%s</h3><p>%s</p></li>' % (esc(a), esc(b)) for a, b in t['steps']), dls=li(t['dls']), els=li(t['els']),
+             sourcep=esc(t['sourcep']).format(readme='<a href="%s#readme">README</a>' % GIT), csp=esc(t['csp']).format(csp='<a href="%s">%s</a>' % (CSP, CSP.split('//')[1].strip('/'))),
              langs=''.join('<a href="%s%s" lang="%s" hreflang="%s"%s>%s</a>' % (root, '?lang=en' if l == 'en' else l + '/', l, l, ' aria-current="true"' if l == lang else '', LANGS[l]) for l in LANGS),
-             alternates=''.join('<link rel="alternate" hreflang="%s" href="%s">' % (l, at(l)) for l in LANGS) + '<link rel="alternate" hreflang="x-default" href="%s">' % URL,
+             alternates=''.join('<link rel="alternate" hreflang="%s" href="%s">' % (l, addr(l)) for l in LANGS) + '<link rel="alternate" hreflang="x-default" href="%s">' % URL,
              redirect='' if lang != 'en' else "<script>try{var l=/[?&]lang=en/.test(location.search)?'en':localStorage.lang||(navigator.language||'').slice(0,2);if(/^(%s)$/.test(l))location.replace(l+'/'+location.hash)}catch(e){}</script>" % '|'.join(order[1:]))
     page = re.sub(r'@([a-z]+\d?)@', lambda m: V[m[1]], tpl); o = os.path.join(DOCS, '' if lang == 'en' else lang); os.makedirs(o, exist_ok=True)
     with open(os.path.join(o, 'index.html'), 'w', encoding='utf8', newline='\n') as g: g.write(page)
-print('pages', ', '.join(LANGS), len(page) // 1024, 'KB; pictures', len(os.listdir(IMG)), sum(os.path.getsize(os.path.join(IMG, x)) for x in os.listdir(IMG)) // 1024, 'KB')
+
+# ---- the two pictures of the README say where they come from too
+p = os.path.join(REPO, 'README.md'); a = open(p, encoding='utf8').read(); o = {N['pictures'][n]['origin'] for n in re.findall(r'docs/img/(\w+)-\d+\.webp', a) if n in N['pictures']}
+say = {'game': 'Tracks built by the tool: screenshots from Assetto Corsa with Custom Shaders Patch (optional, a separate project).', 'render': 'Tracks built by the tool, drawn by its own renderer (<code>tools/cover.py</code>), not screenshots of the game.'}
+b = re.sub(r'(<!-- pictures -->).*?(<!-- /pictures -->)', lambda m: m[1] + (say[o.pop()] if len(o) == 1 else 'Tracks built by the tool: some pictures are drawn by its own renderer, others are screenshots from Assetto Corsa with Custom Shaders Patch.') + m[2], a, flags=re.S)
+if b != a: open(p, 'w', encoding='utf8', newline='\n').write(b)
+if kept: print('kept as they were:', ', '.join(kept))
+print('pages', ', '.join(LANGS), len(page) // 1024, 'KB; pictures', len(os.listdir(IMG)), sum(os.path.getsize(os.path.join(IMG, x)) for x in os.listdir(IMG)) // 1024, 'KB; from the game:', ', '.join(k for k, v in N['pictures'].items() if v['origin'] == 'game') or 'none')

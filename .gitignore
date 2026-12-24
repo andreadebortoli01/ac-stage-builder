@@ -16,3 +16,5 @@ tools/preview.py
 tools/kn5_to_obj.py
 
 installer/app.ico
+# screenshots waiting for site/build.py (docs/img keeps the converted ones)
+site/shots/
