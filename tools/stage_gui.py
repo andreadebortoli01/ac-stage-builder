@@ -468,14 +468,14 @@ class H(BaseHTTPRequestHandler):
                     import math as m_
                     box = '%f,%f,%f,%f' % (lat - d, lon - d * 1.4, lat + d, lon + d * 1.4)
                     best = None
-                    for n in overpass('(node["mountain_pass"="yes"]["name"](%s);node["natural"~"^(saddle|peak)$"]["name"](%s););out body;' % (box, box), 25):
+                    for n in overpass('(node["mountain_pass"="yes"]["name"](%s);node["natural"~"^(saddle|peak)$"]["name"](%s););out body;' % (box, box), 5, tries=1, wait=1):          # only a nicer name: never waits for a busy server
                         t = n.get('tags', {})
                         if 'name' in t and (t.get('mountain_pass') == 'yes' or t.get('natural') in ('saddle', 'peak')):
                             dd = m_.hypot(n['lat'] - lat, (n['lon'] - lon) * 0.7)
                             if t.get('natural') == 'peak' and t.get('mountain_pass') != 'yes' and dd > 0.0013: continue   # peaks only if ~on the finish
                             if best is None or dd < best[0]: best = (dd, t['name'])
                     return best[1] if best else ''
-                except Exception:
+                except (Exception, SystemExit):
                     return ''
             out = {}
             try:

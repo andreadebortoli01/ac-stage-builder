@@ -37,18 +37,18 @@ POI_KEYS = ('highway', 'natural', 'power', 'amenity', 'man_made')        # tagge
 OVERPASS = 'https://overpass-api.de/api/interpreter'          # made for reading; the API of openstreetmap.org is only for editing the map
 
 
-def overpass(query, timeout=180):
+def overpass(query, timeout=180, tries=6, wait=30):
     """answer of an Overpass query (its elements); waits and tries again while the server is busy"""
-    for attempt in range(6):
+    for attempt in range(tries):
         try:
-            r = requests.post(OVERPASS, data={'data': '[out:json][timeout:%d][maxsize:1073741824];%s' % (timeout, query)}, headers=UA, timeout=timeout + 30)
+            r = requests.post(OVERPASS, data={'data': '[out:json][timeout:%d][maxsize:1073741824];%s' % (timeout, query)}, headers=UA, timeout=timeout + wait)
             if r.status_code == 200:
                 d = r.json()
                 if 'error' not in d.get('remark', ''): return d['elements']
                 err = d['remark'][:100]
             else: err = 'HTTP %d' % r.status_code
         except (requests.RequestException, ValueError) as e: err = str(e)[:100]
-        if attempt < 5: print('  OSM: %s - retry' % err, flush=True); time.sleep(10 * (attempt + 1))
+        if attempt < tries - 1: print('  OSM: %s - retry' % err, flush=True); time.sleep(10 * (attempt + 1))
     raise SystemExit('Overpass (OpenStreetMap) non risponde: %s' % err)
 
 

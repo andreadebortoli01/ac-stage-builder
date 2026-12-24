@@ -812,7 +812,7 @@ W_('ATTRIBUTION.txt', '''Track generated with AC Stage Builder - (c) Andrea De B
 Original circuit layout. Data and sources
 - Buildings: (c) OpenStreetMap contributors, ODbL - https://www.openstreetmap.org/copyright
 - Elevation: TINITALY/01 DEM 10 m, INGV (CC BY 4.0) - https://tinitaly.pi.ingv.it ; EU-DEM v1.1 (Copernicus) via OpenTopoData
-- Satellite image (recoloured for winter): Sentinel-2 cloudless by EOX IT Services GmbH, CC BY-NC-SA 4.0 - non-commercial
+- Satellite image (recoloured for winter): Sentinel-2 cloudless by EOX IT Services GmbH, CC BY-NC-SA 4.0 (the ground pictures of this track are adapted from it: share them under the same licence, never sell them) - https://creativecommons.org/licenses/by-nc-sa/4.0/
 - AI line format: as written by OpenLaps (MIT License)
 ''')
 np.savez(os.path.join(ROOT, 'build', 'tracks', TID + '_centerline.npz'), CX=CX, CZ=CZ, H=np.full(NS, Y0), H_dtm=np.full(NS, Y0), HW=np.full(NS, HW), S=S,
