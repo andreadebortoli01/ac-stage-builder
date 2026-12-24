@@ -92,6 +92,13 @@ def strokes(ways, xz, skip, stop):
 
 
 # ------------------------------------------------------------------ geometry helpers
+def _ids(w):
+    """way ids as a flat array (some are pairs: a road made only of those would become a table)"""
+    a = np.empty(len(w), object)
+    for i, x in enumerate(w): a[i] = x
+    return a
+
+
 def _unit(v): return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
 
 
@@ -299,7 +306,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
     for p in st:                         # --- geometry on a 2 m grid
         q0 = np.array([xz[n] for n in p['nodes']], float); closed = p['closed'] and len(q0) > 3
         s, q, L = _resample(q0, GRID); node_s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q0, axis=0), axis=1))]
-        ei = np.clip(np.searchsorted(node_s, s, 'right') - 1, 0, len(p['wids']) - 1); wid = np.array(p['wids'], dtype=object)[ei]
+        ei = np.clip(np.searchsorted(node_s, s, 'right') - 1, 0, len(p['wids']) - 1); wid = _ids(p['wids'])[ei]
         hw = gaussian_filter1d(np.array([half_width(tag(w)) for w in p['wids']])[ei], 3, mode='nearest'); q = _smooth_line(q, float(np.clip(0.55 * np.median(hw), 0.8, 1.6)), closed)
         if not closed:                   # both ends reach the middle of the road they end on (smoothing may have moved it)
             for e, n in ((0, p['nodes'][0]), (-1, p['nodes'][-1])):
@@ -388,7 +395,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
         q = np.c_[np.interp(rs, s, q[:, 0]), np.interp(rs, s, q[:, 1])]; y = np.interp(rs, s, G['y']); hw = np.interp(rs, s, hw)
         ad = np.interp(rs, fine, add) if len(fine) > 1 else np.zeros(len(rs)); air = np.interp(rs, s, air.astype(float)) > 0.5
         if closed: q[-1] = q[0]
-        ei = np.clip(np.searchsorted(node_s, rs, 'right') - 1, 0, len(p['wids']) - 1); wid = np.array(p['wids'], dtype=object)[ei]
+        ei = np.clip(np.searchsorted(node_s, rs, 'right') - 1, 0, len(p['wids']) - 1); wid = _ids(p['wids'])[ei]
         tg = _tangent(q, closed); lf = np.c_[tg[:, 1], -tg[:, 0]]
         for a in arms:                   # last cross-section exactly along the end of the arm
             if not any(w in a['wids'] for w in p['wids']): continue
