@@ -107,6 +107,11 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
   [AssettoMapper](https://github.com/draulpozas/assettomapper)
 - Trees: pictures of 3D-scanned models by [Poly Haven](https://polyhaven.com), CC0; the crowns of the broadleaved trees are put together
   from their leaves by `tools/make_tree_atlas.py`
+- App map: Leaflet (BSD 2-Clause); Esri World Imagery (Esri, Maxar, Earthstar Geographics, and the GIS User Community); OpenTopoMap (CC-BY-SA,
+  data OpenStreetMap and SRTM); search and routes by Nominatim and OSRM on OpenStreetMap data; preview heights by Open Topo Data
+- Ground textures: ambientCG (CC0). Font: Archivo, The Archivo Project Authors (SIL Open Font License 1.1, `docs/fonts/OFL.txt`)
+- Libraries: NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD or similar), Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle
+  (MIT or similar), Requests (Apache 2.0)
 - No Kunos content is included. With `"kunos_trees": true` in a stage the trees come from your own AC install instead: they must
   not be redistributed, so tracks built that way are for personal use only.
 

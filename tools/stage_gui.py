@@ -21,55 +21,62 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
- :root{color-scheme:dark;--bg:#171a1f;--panel:#20242b;--card:#272c34;--well:#1b1f25;--line:#3b424d;--txt:#e9ecf0;--mut:#aab3be;--acc:#f5b400;--blue:#3d7be0;--red:#e8413a;--green:#2ecc71}
+ /* same look as the project page (site/template.html): ink on white, road-sign yellow, Archivo */
+ @font-face{font-family:Archivo;src:url(/archivo.woff2) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+ :root{color-scheme:light;--ink:#15181b;--mut:#555d64;--bg:#fff;--soft:#eef1f2;--line:#cfd5d8;--yel:#ffd21e;--blue:#2f66c4;--red:#d8262b;--green:#1f9d55;--font:Archivo,'Segoe UI',Arial,sans-serif}
  *{box-sizing:border-box} html,body{margin:0;height:100%}
- body{display:grid;grid-template-columns:clamp(360px,31vw,410px) minmax(0,1fr);height:100vh;height:100dvh;font:14px/1.45 'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--txt)}
- #side{overflow:auto;background:var(--panel);border-right:1px solid var(--line)}
- #mapbox{position:relative;min-width:0;min-height:0} #map{position:absolute;inset:0;background:var(--well)}
- #tip{position:absolute;z-index:500;top:14px;left:60px;right:60px;margin:auto;width:fit-content;padding:9px 16px;border-radius:20px;background:#171a1fee;border:1px solid var(--acc);font-weight:600;text-align:center;pointer-events:none}
+ body{display:grid;grid-template-columns:clamp(370px,31vw,430px) minmax(0,1fr);height:100vh;height:100dvh;font:400 14.5px/1.45 var(--font);background:var(--bg);color:var(--ink)}
+ #side{overflow:auto;background:var(--bg);border-right:3px solid var(--ink)}
+ #mapbox{position:relative;min-width:0;min-height:0} #map{position:absolute;inset:0;background:var(--soft)}
+ #tip{position:absolute;z-index:500;top:14px;left:60px;right:60px;margin:auto;width:fit-content;padding:10px 18px;border-radius:4px;background:var(--yel);color:var(--ink);font-weight:700;text-align:center;pointer-events:none;box-shadow:0 4px 16px -6px #0008}
  body[data-mode=stage] :is(.m-zone,.m-fixed),body[data-mode=zone] :is(.m-stage,.m-fixed),body[data-mode=fixed] :is(.m-stage,.m-zone,.m-free),[hidden]{display:none!important}
- header{display:flex;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#2a2f38,#1e2228)}
- header h1{margin:0;font-size:18px;line-height:1.25} header h1 b{color:var(--acc)} header p{margin:3px 0 0;font-size:13px;color:var(--mut)}
- .card{margin:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
- .open{margin:12px 12px 0;padding:0 2px}
- .card h2{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:9px}
- .num{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:50%;background:var(--acc);color:#111;font-size:13px;font-weight:700}
- .hint{margin:10px 0 0;font-size:13px;color:var(--mut)} .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;border:1px solid #fff8}
- .edit{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--acc);background:var(--well);border-radius:0 7px 7px 0;font-size:13px}
- .f{display:block;font-size:13px;color:var(--mut);margin:11px 0 4px}
- input[type=text],input[type=number],select{width:100%;min-width:0;padding:8px 10px;border-radius:7px;border:1px solid #4a525f;background:var(--bg);color:#fff;font:inherit}
- input::placeholder{color:#7f8995}
- button{padding:9px 13px;border:0;border-radius:7px;background:#414955;color:#fff;font:600 13.5px 'Segoe UI',Arial,sans-serif;cursor:pointer}
- button:hover{filter:brightness(1.14)} button:disabled{opacity:.45;cursor:default;filter:none}
- button.big{width:100%;padding:13px;font-size:15.5px;background:var(--acc);color:#111} button.stop{background:#b92f29;width:100%;margin-top:10px}
- :is(button,input,select,summary,a,#log):focus-visible,.seg input:focus-visible+span,.leaflet-container :focus-visible{outline:2px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px var(--acc)}
- .seg{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:9px} .seg label{flex:1;position:relative;cursor:pointer}
- .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .seg span{display:block;padding:8px 6px;border-radius:6px;text-align:center;font-weight:600;color:var(--mut)}
- .seg label:hover span{color:#fff} .seg input:checked+span{background:var(--acc);color:#111}
- .row{display:flex;gap:8px;margin-top:10px} .row>*{flex:1} .row>.fix{flex:0 0 auto}
- .act{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:0 10px;align-items:center;padding:10px 12px 10px 26px;background:var(--panel);border-block:1px solid var(--line)} .act .big{flex:1} .act .res{flex:0 0 100%;margin-top:8px}
- .stats{display:flex;gap:6px;margin-top:10px} .stat{flex:1;background:var(--well);border-radius:7px;padding:7px 6px;text-align:center} .stat b{display:block;font-size:17px;color:#fff} .stat span{font-size:12.5px;color:var(--mut)}
- #prof{position:relative;height:104px;margin-top:8px;background:var(--well);border-radius:7px;overflow:hidden} #prof svg{width:calc(100% - 52px);height:100%;margin-left:52px;display:block} #prof span{position:absolute;left:7px;font-size:12.5px;color:var(--mut)} #pHi{top:13px} #pLo{bottom:3px}
- .bar{height:10px;background:var(--well);border-radius:6px;overflow:hidden;margin-top:12px} .bar div{height:100%;width:0;background:var(--acc);transition:width .6s}
- .now{display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600} .now time{margin-left:auto;font-variant-numeric:tabular-nums}
- .phases{margin-top:8px;font-size:13px} .ph{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)} .ph.on{color:#fff} .ph.ok{color:#6fdd9b}
- .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #5a6370} .spin,.ph.on i{border-color:#fff3;border-top-color:var(--acc);animation:sp .8s linear infinite}
- .ph.ok i{border:solid #6fdd9b;border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
+ h1,h2,h3{font-stretch:112%;font-weight:800;letter-spacing:-.02em}
+ header{position:relative;display:flex;gap:14px;align-items:center;padding:20px 20px 40px;background:var(--ink);color:#fff}
+ header h1{margin:0;font-size:22px;line-height:1.05;text-wrap:balance} header h1 b{color:var(--yel);font-weight:850} header p{margin:6px 0 0;font-size:13.5px;color:#d3d9dc}
+ header svg{position:absolute;left:0;bottom:-1px;width:100%;height:30px} header .a{fill:var(--bg)} header .l{fill:none;stroke:var(--yel);stroke-width:4;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+ .card{margin:0 20px;padding:20px 0;border-top:3px solid var(--ink)} .act+.card{border-top:0}
+ .open{margin:0 20px 20px}
+ .card h2{margin:0 0 14px;font-size:20px;display:flex;align-items:center;gap:11px}
+ .num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:4px;background:var(--ink);color:var(--yel);font-size:16px;font-weight:800;font-stretch:88%;letter-spacing:0}
+ .hint{margin:11px 0 0;font-size:13.5px;color:var(--mut)} .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+ .edit{margin:11px 0 0;padding:9px 12px;background:var(--soft);border-radius:4px;font-size:13.5px}
+ .f{display:block;font-size:13.5px;font-weight:600;color:var(--ink);margin:13px 0 5px}
+ input[type=text],input[type=number],select{width:100%;min-width:0;padding:9px 11px;border-radius:4px;border:1px solid #8b949a;background:#fff;color:var(--ink);font:inherit}
+ input::placeholder{color:#697178}
+ button{padding:9px 14px;border:1px solid #8b949a;border-radius:4px;background:#fff;color:var(--ink);font:650 14px var(--font);cursor:pointer}
+ button:hover{border-color:var(--ink);background:var(--soft)} button:disabled{opacity:.45;cursor:default}
+ button.big{width:100%;min-height:52px;padding:8px 14px;border:0;font-size:16.5px;font-weight:750;font-stretch:104%;background:var(--yel);color:var(--ink)} button.big:hover:not(:disabled){background:#ffdf5c} button.stop{background:var(--red);border-color:var(--red);color:#fff;width:100%;margin-top:12px} button.stop:hover{background:#b51c21}
+ :is(button,input,select,summary,a,#log):focus-visible,.seg input:focus-visible+span,.leaflet-container :focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--yel)}
+ .seg{display:flex;border:2px solid var(--ink);border-radius:4px;overflow:hidden} .seg label{flex:1;position:relative;cursor:pointer} .seg label+label{border-left:2px solid var(--ink)}
+ .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer} .seg span{display:block;padding:9px 6px;text-align:center;font-weight:650}
+ .seg label:hover span{background:var(--soft)} .seg input:checked+span{background:var(--ink);color:#fff} .seg input:focus-visible+span{outline-offset:-5px;outline-color:var(--yel);box-shadow:none}
+ .row{display:flex;gap:8px;margin-top:11px} .row>*{flex:1} .row>.fix{flex:0 0 auto}
+ .act{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:0 12px;align-items:center;padding:12px 20px;background:var(--bg);border-top:3px solid var(--ink)} .act .big{flex:1} .act .res{flex:0 0 100%;margin-top:9px}
+ .stats{display:flex;margin-top:14px;border-top:2px solid var(--ink)} .stat{flex:1;display:flex;flex-direction:column-reverse;padding:8px 0;border-bottom:1px solid var(--line)} .stat b{font-size:21px;font-weight:750;font-stretch:88%;line-height:1.2;font-variant-numeric:tabular-nums} .stat span{font-size:13px;color:var(--mut)}
+ #prof{position:relative;height:104px;margin-top:10px;overflow:hidden} #prof svg{width:calc(100% - 56px);height:100%;margin-left:56px;display:block} #prof span{position:absolute;left:0;font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums} #pHi{top:13px} #pLo{bottom:3px}
+ .bar{height:12px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:4px} .bar div{height:100%;width:0;background:var(--yel);transition:width .6s}
+ .now{display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:700} .now time{margin-left:auto;font-variant-numeric:tabular-nums}
+ .phases{margin-top:9px;font-size:13.5px} .ph{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)} .ph.on{color:var(--ink);font-weight:650} .ph.ok{color:#0d5a2d}
+ .ph i,.spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid #aab2b7} .spin,.ph.on i{border-color:var(--line);border-top-color:var(--ink);animation:sp .8s linear infinite}
+ .ph.ok i{border:solid var(--green);border-width:0 2px 2px 0;border-radius:0;width:6px;height:11px;margin:0 4px 2px 3px;transform:rotate(45deg)}
  @keyframes sp{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.spin,.ph.on i{animation-duration:4s}}
- .tp{margin-top:12px;padding:10px;background:var(--well);border-radius:9px} .tp h3{margin:0;font-size:14px;display:flex;justify-content:space-between;gap:8px} .tp h3 span{font-weight:400;color:var(--mut)} .tp p{margin:4px 0 0;font-size:13px;color:var(--mut)} .tp .seg{margin-top:8px} .tp .seg span{padding:6px 4px;font-size:13px}
- .tp ol{list-style:none;margin:8px 0 0;padding:0} .tp li{display:flex;align-items:center;gap:7px;padding:4px 0;border-top:1px solid var(--line)} .tp li>div{flex:1;min-width:0;line-height:1.25} .tp li b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp li small{font-size:12.5px;color:var(--mut)}
+ .tp{margin-top:14px;padding:13px;background:var(--soft);border-radius:4px} .tp h3{margin:0;font-size:15px;display:flex;justify-content:space-between;gap:8px} .tp h3 span{font-weight:400;font-stretch:100%;letter-spacing:0;color:var(--mut)} .tp p{margin:4px 0 0;font-size:13.5px;color:var(--mut)} .tp .seg{margin-top:9px;background:#fff} .tp .seg span{padding:6px 4px;font-size:13.5px}
+ .tp ol{list-style:none;margin:9px 0 0;padding:0} .tp li{display:flex;align-items:center;gap:7px;padding:5px 0;border-top:1px solid var(--line)} .tp li>div{flex:1;min-width:0;line-height:1.25} .tp li b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp li small{font-size:13px;color:var(--mut)}
  .tp li button{flex:none;width:30px;height:30px;padding:0;font-size:14px;line-height:1}
- .pn{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:2px solid #fff;color:#fff;font:700 12px/1 'Segoe UI',Arial,sans-serif;box-shadow:0 0 5px #0009}
- details+details{margin-top:12px} .res+details{margin-top:12px} summary{cursor:pointer;font-size:13px;color:var(--mut)}
- #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.4 Consolas,monospace;background:#0f1114;color:#a9e6a9;border-radius:7px;padding:9px;margin-top:7px;max-height:240px;overflow:auto}
- .res{margin-top:12px;font-size:13.5px;padding:11px;border-radius:7px} .res.ok{background:#1f3a2a;color:#c4f5d6} .res.err{background:#4a2020;color:#ffd0d0;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:6px;margin-bottom:9px} .res p{margin:5px 0 0} .card .res{margin-top:0}
- footer{padding:2px 16px 18px;font-size:12.5px;color:var(--mut)} a{color:var(--acc)}
- .leaflet-container{font-size:12.5px} .leaflet-container .leaflet-control-attribution{font-size:12.5px} .leaflet-control-layers label{font-size:13px}
- .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 6px #000}
- @media(max-width:799px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(0,44fr)} #side{border-right:0;border-bottom:2px solid var(--acc)} header{padding:9px 14px} header img{width:34px;height:34px} header h1{font-size:17px}}
+ .pn{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:2px solid #fff;color:#fff;font:750 12px/1 var(--font);box-shadow:0 0 5px #0007}
+ details+details{margin-top:13px} .res+details{margin-top:13px} summary{cursor:pointer;font-size:13.5px;color:var(--mut)}
+ #log{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 Consolas,monospace;background:var(--ink);color:#e6eaec;border-radius:4px;padding:11px;margin-top:8px;max-height:240px;overflow:auto}
+ .res{margin-top:13px;font-size:14px;padding:12px;border-radius:4px} .res.ok{background:#dff3e5;color:#0d5a2d} .res.err{background:#fbe3e3;color:#8c1418;overflow-wrap:anywhere} .res img{display:block;width:100%;border-radius:4px;margin-bottom:10px} .res p{margin:5px 0 0} .card .res{margin-top:0}
+ footer{padding:4px 20px 22px;font-size:13px;color:var(--mut)} a{color:inherit;text-underline-offset:3px} footer button{margin-top:10px}
+ dialog{width:min(760px,92vw);max-height:86vh;padding:0;border:3px solid var(--ink);border-radius:4px;color:var(--ink);background:#fff} dialog::backdrop{background:#0b0e10a8}
+ .ch{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;background:var(--ink);color:#fff} .ch h2{margin:0;font-size:22px}
+ .cb{padding:6px 22px 22px} .cb h3{margin:20px 0 0;padding-bottom:7px;font-size:17px;border-bottom:3px solid var(--ink)} .cb dl{margin:0} .cb dl div{display:grid;grid-template-columns:200px 1fr;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)} .cb dt{font-weight:700} .cb dd{margin:0;color:var(--mut)} .cb p{margin:12px 0 0;color:var(--mut)}
+ .leaflet-container{font:12.5px/1.4 var(--font)} .leaflet-container .leaflet-control-attribution{font-size:12px} .leaflet-container a{color:var(--ink)} .leaflet-control-layers label{font-size:13.5px} .leaflet-bar a{color:var(--ink)}
+ .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 6px #000a}
+ @media(max-width:799px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(0,44fr)} #side{border-right:0;border-bottom:3px solid var(--ink)} header{padding:12px 16px 32px} header img{width:36px;height:36px} header h1{font-size:18px} .cb dl div{grid-template-columns:1fr}}
 </style></head><body data-mode="stage">
 <main id="side">
- <header><img src="/logo.svg" width="46" height="46" alt=""><div><h1>Creatore <b>PS</b> per Assetto Corsa</h1><p>Prove e zone open world su strade vere</p></div></header>
+ <header><img src="/logo.svg" width="46" height="46" alt=""><div><h1>Creatore <b>PS</b> per Assetto Corsa</h1><p>Prove e zone open world su strade vere</p></div><svg viewBox="0 0 400 30" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="M0 30V22L46 17L92 20L150 9L196 14L246 5L300 12L348 6L400 11V30Z"/><path class="l" d="M0 22L46 17L92 20L150 9L196 14L246 5L300 12L348 6L400 11"/></svg></header>
  <div class="open"><label class="f" for="stages">Riprendi una pista gi&agrave; creata</label><select id="stages" onchange="loadStage(this.value)"><option value="">&mdash; nuova &mdash;</option></select></div>
  <section class="card"><h2><span class="num">1</span><span id="t1">Percorso</span></h2>
   <div class="seg" role="radiogroup" aria-label="Che cosa vuoi creare"><label><input type="radio" name="mode" value="stage" checked><span>Prova speciale</span></label><label><input type="radio" name="mode" value="zone"><span>Zona open world</span></label></div>
@@ -77,14 +84,14 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   <p class="hint m-stage"><span class="dot" style="background:var(--green)"></span>1&ordm; clic: partenza &nbsp; <span class="dot" style="background:var(--blue)"></span>tappe &nbsp; <span class="dot" style="background:var(--red)"></span>ultimo: arrivo<br>In pista frecce gialle indicano la strada da fare; puoi girare anche nelle strade attorno.</p>
   <p class="hint m-zone">Giri dove vuoi, senza un percorso da seguire.<br><span class="dot" style="background:var(--green)"></span>Un clic sulla mappa: l'auto parte dalla strada pi&ugrave; vicina e la zona &egrave; il quadrato attorno. Trascina il punto, o fai clic altrove, per spostarla.</p>
   <p class="hint m-fixed">Pista fatta a mano (es. circuito su ghiaccio): posizione e forma restano quelle del suo file. Qui puoi cambiare i testi e ricrearla.</p>
-  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="Cerca localit&agrave; (es. Pedavena)" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button><button class="fix m-free" id="qadd" onclick="search(true)" title="Aggiunge il posto trovato come punto del percorso">Aggiungi</button></div>
+  <div class="row"><input type="text" id="q" aria-label="Cerca localit&agrave;" placeholder="es. Pedavena" onkeydown="if(event.key=='Enter')search()"><button class="fix" onclick="search()">Vai</button><button class="fix m-free" id="qadd" onclick="search(true)" title="Aggiunge il posto trovato come punto del percorso">Aggiungi</button></div>
   <div class="tp m-free" id="tp" hidden></div>
   <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
   <div class="row"><button class="m-free" onclick="undo()">Annulla</button><button onclick="clearAll()">Ricomincia</button></div>
   <div class="stats m-stage"><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
   <div class="stats m-zone"><div class="stat"><b id="zSide">&ndash;</b><span>lato</span></div><div class="stat"><b id="zArea">&ndash;</b><span>area</span></div></div>
   <p class="hint m-zone" id="zEst"></p>
-  <div class="m-stage"><div id="prof" hidden><svg viewBox="0 0 340 110" preserveAspectRatio="none" role="img" aria-label="Profilo altimetrico"><path id="pPath" fill="#f5b40033" stroke="#f5b400" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><span id="pHi"></span><span id="pLo"></span></div></div>
+  <div class="m-stage"><div id="prof" hidden><svg viewBox="0 0 340 110" preserveAspectRatio="none" role="img" aria-label="Profilo altimetrico"><path id="pPath" fill="#ffd21e" stroke="#15181b" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><span id="pHi"></span><span id="pLo"></span></div></div>
  </section>
  <section class="card"><h2><span class="num">2</span>Dettagli</h2>
   <p class="hint m-free" style="margin-top:0">Si compilano da soli: puoi modificarli.</p>
@@ -106,8 +113,9 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   <details><summary>Dettagli tecnici (registro)</summary><div id="log" tabindex="0"></div></details>
   <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" id="acpick" onclick="pickAc()" hidden>Sfoglia...</button><button class="fix" onclick="saveAc()">Salva</button></div></details>
  </section>
- <footer>Strade da OpenStreetMap, quote TINITALY<br>&copy; Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a></footer>
+ <footer>&copy; 2026 Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a><br>Strade &copy; OpenStreetMap contributors &middot; quote TINITALY, INGV<br><button type="button" onclick="$('cred').showModal()">Crediti e licenze</button></footer>
 </main>
+<dialog id="cred" aria-labelledby="credt"><div class="ch"><h2 id="credt">Crediti e licenze</h2><button type="button" onclick="$('cred').close()">Chiudi</button></div><div class="cb"><h3>Programma</h3><dl><div><dt>AC Stage Builder</dt><dd>&copy; 2026 Andrea De Bortoli. Tutti i diritti riservati.<br><a href="https://github.com/andreadebortoli01/ac-stage-builder" target="_blank" rel="noopener">github.com/andreadebortoli01/ac-stage-builder</a></dd></div></dl><h3>Dati delle piste</h3><dl><div><dt>OpenStreetMap</dt><dd>Strade, edifici, boschi e arredi. &copy; OpenStreetMap contributors, ODbL<br><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">www.openstreetmap.org/copyright</a></dd></div><div><dt>TINITALY/01</dt><dd>Quote del terreno a 10 m. INGV, CC BY 4.0<br><a href="https://tinitaly.pi.ingv.it" target="_blank" rel="noopener">tinitaly.pi.ingv.it</a></dd></div><div><dt>Copernicus DEM GLO-30</dt><dd>Montagne. &copy; DLR e.V. 2010-2014 and &copy; Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved<br><a href="https://dataspace.copernicus.eu" target="_blank" rel="noopener">dataspace.copernicus.eu</a></dd></div><div><dt>Sentinel-2 cloudless</dt><dd>Foto satellitari. EOX IT Services GmbH, contiene dati Copernicus Sentinel modificati, CC BY-NC-SA 4.0: solo uso non commerciale<br><a href="https://s2maps.eu" target="_blank" rel="noopener">s2maps.eu</a></dd></div><div><dt>Canopy Height Maps v2</dt><dd>Altezza degli alberi. Meta e World Resources Institute, CC BY 4.0<br><a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/" target="_blank" rel="noopener">registry.opendata.aws/dataforgood-fb-forestsv2</a></dd></div><div><dt>Poly Haven</dt><dd>Modelli da cui vengono gli alberi, CC0<br><a href="https://polyhaven.com" target="_blank" rel="noopener">polyhaven.com</a></dd></div><div><dt>ambientCG</dt><dd>Asfalto, erba, terra, ghiaia e roccia, CC0<br><a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></dd></div></dl><h3>Mappa e ricerca</h3><dl><div><dt>Leaflet</dt><dd>Mappa interattiva, BSD 2-Clause<br><a href="https://leafletjs.com" target="_blank" rel="noopener">leafletjs.com</a></dd></div><div><dt>Esri World Imagery</dt><dd>Vista satellite: Esri, Maxar, Earthstar Geographics, and the GIS User Community<br><a href="https://www.esri.com" target="_blank" rel="noopener">www.esri.com</a></dd></div><div><dt>OpenTopoMap</dt><dd>Vista topografica, CC-BY-SA; dati OpenStreetMap e SRTM<br><a href="https://opentopomap.org" target="_blank" rel="noopener">opentopomap.org</a></dd></div><div><dt>Nominatim</dt><dd>Ricerca delle localit&agrave;, dati OpenStreetMap (ODbL)<br><a href="https://nominatim.org" target="_blank" rel="noopener">nominatim.org</a></dd></div><div><dt>OSRM</dt><dd>Calcolo del percorso, dati OpenStreetMap (ODbL)<br><a href="https://project-osrm.org" target="_blank" rel="noopener">project-osrm.org</a></dd></div><div><dt>Open Topo Data</dt><dd>Quote dell&#39;anteprima<br><a href="https://www.opentopodata.org" target="_blank" rel="noopener">www.opentopodata.org</a></dd></div></dl><h3>Software e carattere</h3><dl><div><dt>Python e librerie</dt><dd>NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD o simili); Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle (MIT o simili); Requests (Apache 2.0)</dd></div><div><dt>Archivo</dt><dd>Carattere. The Archivo Project Authors, SIL Open Font License 1.1<br><a href="https://github.com/Omnibus-Type/Archivo" target="_blank" rel="noopener">github.com/Omnibus-Type/Archivo</a></dd></div><div><dt>OpenLaps</dt><dd>Formato della linea AI e idee per la configurazione CSP, MIT<br><a href="https://github.com/theopenlaps/openlaps" target="_blank" rel="noopener">github.com/theopenlaps/openlaps</a></dd></div><div><dt>AssettoMapper</dt><dd>Note sul comportamento di AC e CSP<br><a href="https://github.com/draulpozas/assettomapper" target="_blank" rel="noopener">github.com/draulpozas/assettomapper</a></dd></div></dl><p>Se condividi una pista lascia dentro il file ATTRIBUTION.txt. Assetto Corsa &egrave; un marchio di Kunos Simulazioni: questo progetto &egrave; indipendente e non contiene suoi materiali.</p></div></dialog>
 <div id="mapbox"><div id="map"></div><div id="tip" aria-live="polite"></div></div>
 <script>
 const ZONE_KM=__ZONE_KM__;      // sides offered for a zone, from the server
@@ -115,9 +123,9 @@ const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>
 const num=(v,d=0)=>(+v).toLocaleString('it-IT',{minimumFractionDigits:d,maximumFractionDigits:d}), km=m=>num(m/1000,m%1000?1:0);
 const api=async(url,body)=>(await fetch(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)})).json();
 const map=L.map('map',{doubleClickZoom:false}).setView([45.95,11.9],10);      // a double click would put two points
-const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
-const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri World Imagery'});
-const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'OpenTopoMap'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'}).addTo(map);
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'});
+const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'Map data: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, SRTM | Map style: &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)'});
 L.control.layers({'Mappa':osm,'Satellite':sat,'Topografica':topo}).addTo(map);
 
 // ---- what is being drawn: every mode keeps its own points, texts, undo steps and stage being edited
@@ -146,7 +154,7 @@ function undo(){ if(!S.hist.length) return; [S.pts,S.size,S.tappe]=JSON.parse(S.
 function clearAll(){ state[mode]=blank(); show(mode=='fixed'?'stage':mode); }
 function say(t){ $('say').textContent=t; $('say').hidden=!t; }
 
-const GREEN='#1f9d55', BLUE='#3d7be0', RED='#d9362f';
+const GREEN='#1f9d55', BLUE='#2f66c4', RED='#d8262b';
 function marker(p,color,title,fixed,txt){ return L.marker(p,{draggable:!fixed,icon:txt?L.divIcon({className:'',html:`<div class="pn" style="background:${color}">${txt}</div>`,iconSize:[24,24],iconAnchor:[12,12]}):L.divIcon({className:'',html:`<div class="pin" style="background:${color}"></div>`,iconSize:[18,18],iconAnchor:[9,9]})}).bindTooltip(title).addTo(layer); }
 // ---- stops: start, intermediate stops and finish of a stage; optional tour of a zone
 const stops=()=>mode=='zone'?S.tappe:S.pts;
@@ -180,8 +188,8 @@ function redraw(){
   if(mode=='stage'){
     stopPins(); route(my);
   }else if(P.length){
-    const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#f5b400',weight:3,fillOpacity:.1,interactive:false}).addTo(layer):null;
-    const m=marker(P[0],'#2ecc71',box?"Punto di partenza dell'auto":'Centro della pista',!box);
+    const box=mode=='zone'?L.rectangle(square(P[0]),{color:'#15181b',weight:3,fillColor:'#ffd21e',fillOpacity:.22,interactive:false}).addTo(layer):null;
+    const m=marker(P[0],GREEN,box?"Punto di partenza dell'auto":'Centro della pista',!box);
     if(box){ m.on('drag',e=>{const q=e.target.getLatLng(); box.setBounds(square([q.lat,q.lng]));}); m.on('dragend',e=>{const q=e.target.getLatLng(); change(()=>{S.pts=[[q.lat,q.lng]];});});
       m.on('contextmenu',()=>change(()=>{S.pts=[];S.tappe=[];})); describe(my,300); stopPins(); if(S.tappe.length>1) route(my); }
   }
@@ -211,7 +219,7 @@ async function route(my){
   try{
     const r=await api('/api/route?c='+encodeURIComponent(P.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';'))); if(my!==seq) return;
     const g=r.routes[0], geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
-    L.polyline(geom,{color:'#f5b400',weight:6,opacity:.95,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name)}; drawStops(); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
+    L.polyline(geom,{color:'#15181b',weight:9,interactive:false}).addTo(layer); L.polyline(geom,{color:'#ffd21e',weight:5,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name)}; drawStops(); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
     describe(my,1200,geom[Math.floor(geom.length/2)]); profTimer=setTimeout(()=>profile(my,geom),900);
   }catch(e){ if(my===seq){ setStats('\u2013','\u2013','\u2013'); say('Percorso non trovato: sposta i punti su una strada, o riprova tra poco.'); } }
 }
@@ -297,10 +305,10 @@ async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api
   const m=c.type=='zone'?'zone':(c.type?'fixed':'stage'), n=state[m]=blank();
   n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; n.tappe=c.tappe||[]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
   n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
-async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#6fdd9b':'#ff8a84'; if(!ok) $('acbox').open=true; }
+async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#0d5a2d':'#b51c21'; if(!ok) $('acbox').open=true; }
 async function pickAc(){ const p=await window.pywebview.api.pick_folder($('acdir').value); if(p){ $('acdir').value=p; saveAc(); } }
 const ownWindow=()=>{ $('acpick').hidden=false; }; if(window.pywebview&&window.pywebview.api) ownWindow(); else addEventListener('pywebviewready',ownWindow);      // only in the program's own window
-async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#ff8a84'; } else loadAc(); }
+async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#b51c21'; } else loadAc(); }
 function fromLink(){      // links: #zona=lat,lon,km  or  #prova=lat,lon;lat,lon;...
   const m=decodeURIComponent(location.hash).match(/^#(zona|prova)=(.+)$/); if(!m) return; const P=m[2].split(';').map(q=>q.split(',').map(Number)); if(!P.every(p=>p.length>1&&p.every(isFinite))) return;
   const k=m[1]=='zona'?'zone':'stage', n=state[k]=blank(); n.pts=k=='zone'?[P[0].slice(0,2)]:P.map(p=>p.slice(0,2)); if(k=='zone'&&ZONE_KM.includes(P[0][2])) n.size=P[0][2]*1000; setMode(k); }
@@ -420,6 +428,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, HTML.replace('__ZONE_KM__', json.dumps(ZONE_KM)), 'text/html; charset=utf-8')
         if u.path == '/logo.svg':
             return self.send(200, open(os.path.join(APP, 'docs', 'logo.svg'), 'rb').read(), 'image/svg+xml')
+        if u.path == '/archivo.woff2':
+            return self.send(200, open(os.path.join(APP, 'docs', 'fonts', 'archivo.woff2'), 'rb').read(), 'font/woff2')
         if u.path == '/api/config':
             return self.send(200, json.dumps({'ac_root': find_ac()}))
         if u.path == '/api/route':
