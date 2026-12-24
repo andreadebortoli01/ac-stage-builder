@@ -4,7 +4,7 @@ APP  - read-only program files (tools/*.py, docs/logo.svg, default stages)
 WORK - writable folder for stages/, data/, build/ (repo root when run from source,
        <install dir>/work when frozen, or ACSB_HOME if set)
 """
-import os, sys, json, glob, shutil
+import os, sys, re, json, glob, shutil
 
 FROZEN = getattr(sys, 'frozen', False)
 APP = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,7 +19,8 @@ def py_cmd(script, *args):
     """command line that runs one of the tools/ scripts (python from source, the app itself when frozen)"""
     if FROZEN:
         return [sys.executable, '--run', script] + [str(a) for a in args]
-    return [sys.executable, os.path.join(APP, 'tools', script)] + [str(a) for a in args]
+    exe = re.sub(r'pythonw\.exe$', 'python.exe', sys.executable, flags=re.I)          # (pythonw would lose what the scripts print)
+    return [exe, os.path.join(APP, 'tools', script)] + [str(a) for a in args]
 
 
 def load_config():

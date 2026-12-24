@@ -1,5 +1,5 @@
 """Entry point of the installed app (AC Stage Builder.exe).
-no arguments          -> map GUI in the browser
+no arguments          -> map GUI in its own window
 --run <script> [args] -> run one of the tools/ scripts inside the bundled interpreter"""
 import os, sys, runpy
 
@@ -14,6 +14,7 @@ def _bundle_deps():
     import requests, pyproj, tifffile, matplotlib, matplotlib.pyplot, matplotlib.path  # noqa
     import xml.etree.ElementTree, heapq, struct, glob, shutil, winreg, http.server  # noqa
     import kn5, dds, pacenotes, paths, textures, check_terrain, check_roads, road_network, rays, road_profile, street, cover  # noqa
+    import webview, webview.platforms.winforms, webview.platforms.edgechromium, clr, window  # noqa
     import moderngl, glcontext, scipy.sparse.linalg, scipy.signal, concurrent.futures  # noqa
 
 

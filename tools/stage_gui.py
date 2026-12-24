@@ -1,13 +1,14 @@
 """Map GUI to create Assetto Corsa tracks, then build & install them: a stage from A to B (click start / waypoints / finish)
 or an open-world zone (click its centre, choose the side).
-usage: python tools/stage_gui.py      (opens http://127.0.0.1:8765 in the browser)
-ACSB_PORT=<port> uses another port, ACSB_NO_BROWSER=1 does not open the browser.
+usage: python tools/stage_gui.py      (opens its own window; the browser when WebView2 or pywebview is missing)
+ACSB_PORT=<port> uses another port, ACSB_BROWSER=1 uses the browser, ACSB_NO_BROWSER=1 opens nothing (only the server on http://127.0.0.1:8765).
 Links that open the page ready to go: #zona=45.8155,11.966,3 (centre, km)  #prova=45.8095,11.9751;45.8283,11.9400"""
 import os, sys, json, math, re, threading, subprocess, webbrowser, urllib.parse, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run, foreign_track
+import window
 first_run()
 STAGES = os.path.join(ROOT, 'stages')
 LOGS = os.path.join(ROOT, 'build', 'gui_logs'); os.makedirs(LOGS, exist_ok=True)
@@ -103,7 +104,7 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   </div>
   <div class="res" id="res" role="status" hidden></div>
   <details><summary>Dettagli tecnici (registro)</summary><div id="log" tabindex="0"></div></details>
-  <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" onclick="saveAc()">Salva</button></div></details>
+  <details id="acbox"><summary>Cartella di Assetto Corsa: <span id="acst">...</span></summary><div class="row"><input type="text" id="acdir" aria-label="Cartella di Assetto Corsa" placeholder="...\steamapps\common\assettocorsa"><button class="fix" id="acpick" onclick="pickAc()" hidden>Sfoglia...</button><button class="fix" onclick="saveAc()">Salva</button></div></details>
  </section>
  <footer>Strade da OpenStreetMap, quote TINITALY<br>&copy; Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a></footer>
 </main>
@@ -297,6 +298,8 @@ async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api
   n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; n.tappe=c.tappe||[]; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
   n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
 async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#6fdd9b':'#ff8a84'; if(!ok) $('acbox').open=true; }
+async function pickAc(){ const p=await window.pywebview.api.pick_folder($('acdir').value); if(p){ $('acdir').value=p; saveAc(); } }
+const ownWindow=()=>{ $('acpick').hidden=false; }; if(window.pywebview&&window.pywebview.api) ownWindow(); else addEventListener('pywebviewready',ownWindow);      // only in the program's own window
 async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').value}); if(r.error){ $('acst').textContent=r.error; $('acst').style.color='#ff8a84'; } else loadAc(); }
 function fromLink(){      // links: #zona=lat,lon,km  or  #prova=lat,lon;lat,lon;...
   const m=decodeURIComponent(location.hash).match(/^#(zona|prova)=(.+)$/); if(!m) return; const P=m[2].split(';').map(q=>q.split(',').map(Number)); if(!P.every(p=>p.length>1&&p.every(isFinite))) return;
@@ -389,12 +392,19 @@ def run_job(jid, cfg_path):
     try:
         with open(logp, 'w', encoding='utf8') as lf:
             p = j['proc'] = subprocess.Popen(py_cmd('make_stage.py', cfg_path), stdout=lf, stderr=subprocess.STDOUT, cwd=ROOT,
-                                             env=dict(os.environ, PYTHONUNBUFFERED='1'))
+                                             env=dict(os.environ, PYTHONUNBUFFERED='1'), creationflags=window.NO_WINDOW)
             j['ok'] = p.wait() == 0
         if not j['ok']:
             with open(logp, 'a', encoding='utf8') as lf: lf.write('\n@@FINE\n')       # stopped or failed: a later run of this app must not take it for a build still going
     finally:
         j['running'] = False
+
+
+def stop_job(jid):
+    j = JOBS.get(jid)
+    if j and j.get('proc') and j['running']:
+        j['stopped'] = True            # before the kill: the page may ask in between
+        subprocess.call(['taskkill', '/T', '/F', '/PID', str(j['proc'].pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=window.NO_WINDOW)
 
 
 class H(BaseHTTPRequestHandler):
@@ -467,10 +477,7 @@ class H(BaseHTTPRequestHandler):
                 out = {'error': str(e)}
             return self.send(200, json.dumps(out, ensure_ascii=False))
         if u.path == '/api/stop':
-            jid = q['id'][0]; j = JOBS.get(jid)
-            if j and j.get('proc') and j['running']:
-                j['stopped'] = True            # before the kill: the page may ask in between
-                subprocess.call(['taskkill', '/T', '/F', '/PID', str(j['proc'].pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stop_job(q['id'][0])
             return self.send(200, '{}')
         if u.path == '/api/jobs':
             out = []
@@ -549,13 +556,29 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
-    browse = (lambda: None) if os.environ.get('ACSB_NO_BROWSER') == '1' else (lambda: webbrowser.open(URL))
+    server_only = os.environ.get('ACSB_NO_BROWSER') == '1'
+    own = not server_only and os.environ.get('ACSB_BROWSER') != '1' and window.available()
+    show = lambda **k: window.show(URL, os.path.join(ROOT, 'build', 'window'), **k)
     try:
         srv = Server(('127.0.0.1', PORT), H)
-    except OSError:      # already running: just open the page
-        print('Creatore PS: gi\u00e0 aperto su %s' % URL); browse(); return
+    except OSError:      # already running: just show the page
+        print('Creatore PS: gi\u00e0 aperto su %s' % URL)
+        if own: show()
+        elif not server_only: webbrowser.open(URL)
+        return
+    if own:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        running = lambda: [i for i, j in list(JOBS.items()) if j['running']]
+        show(busy=lambda: bool(running()), stop=lambda: [stop_job(i) for i in running()])
+        return srv.shutdown()
     print('Creatore PS: %s  (chiudi questa finestra per fermarlo)' % URL, flush=True)
-    threading.Timer(1.0, browse).start()
+    if not server_only:
+        threading.Timer(1.0, lambda: webbrowser.open(URL)).start()
+        if not window.has_console():          # nothing to close: a small message keeps the program going
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            window.ask('Il creatore \u00e8 aperto nel browser:\n%s\n\nPremi OK per chiudere il programma.' % URL, 0x40)
+            for i in list(JOBS): stop_job(i)
+            return srv.shutdown()
     srv.serve_forever()
 
 
