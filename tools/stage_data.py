@@ -7,7 +7,7 @@ import numpy as np, requests
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
-UA = {'User-Agent': 'ACStageBuilder/1.2'}          # the services ask for a name of its own
+UA = {'User-Agent': 'ACStageBuilder/1.2.1'}          # the services ask for a name of its own
 
 
 _NET = threading.local()
