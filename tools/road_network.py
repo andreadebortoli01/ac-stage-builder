@@ -528,7 +528,7 @@ def no_crumbs(st, P, I, UV):
     for k in r:                         # beside the main piece: that half gets narrower, so that its edge stays inside the other road
         if not crumb(k) or not ((st['ends'][0] and r[k][0] < s[0] + 2) or (st['ends'][1] and r[k][1] > s[-1] - 2)): continue
         u = UV[I[c == k], 0]; e, m_, wd, yy = (0, 1, 'wl', 'yl') if u.max() < 0.5 else (4, 3, 'wr', 'yr')
-        if e == 4 and u.min() <= 0.5: continue
+        if (e == 4 and u.min() <= 0.5) or np.abs(u - 0.5).min() * 2 * st[wd].min() < 1.0: continue          # (where cars drive the asphalt stays)
         for j in np.where((s > r[k][0] - 2.1) & (s < r[k][1] + 2.1))[0]:
             v = st['e5'][[2, m_, e], j]
             if v[0] > -0.3 or v[2] <= -0.1: continue
