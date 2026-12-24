@@ -121,6 +121,12 @@ CHOICE = {0: (0.10, 74), 1: (0.10, 74), 3: (0, 70), 4: (0, 70), 5: (0, 74), 6: (
           19: (0, 88), 20: (0, 88), 22: (0, 96), 23: (0, 96), 24: (0, 94), 25: (0, 96)}
 
 
+def needles(v, tone, much=1.0):
+    """the scanned conifers have grey-brown needles: the same light and shade in the green of a living tree, the bark stays as it is (v: RGB 0-1)"""
+    l = v @ np.array([0.3, 0.59, 0.11], np.float32); w = np.clip((l - 0.10) / 0.10, 0, 1) * np.clip((1.13 - v[..., 0] / np.maximum(v[..., 1], 0.02)) / 0.09, 0, 1) * much
+    return v * (1 - w[..., None]) + np.clip(l[..., None] * np.array(tone, np.float32), 0, 1) * w[..., None]
+
+
 def finish(im, kind, src, cut, lum):
     """trunk in the middle (the sprite is used on crossed planes), denser crown for broadleaved trees, even brightness"""
     im = im.crop((0, 0, im.width, int(im.height * (1 - cut)))); a = np.asarray(im)[..., 3]
@@ -135,7 +141,10 @@ def finish(im, kind, src, cut, lum):
     tint = {'island': (0.80, 1.0, 1.0), 'tree_s': (1.05, 1.0, 0.72), 'jacara': (0.90, 1.0, 0.95)}.get(src[:6], (1, 1, 1))     # greens of a European wood
     leaf = np.clip((v[..., 1] / np.maximum((v[..., 0] + v[..., 2]) / 2, 1) - 1.05) / 0.2, 0, 1)[..., None]                       # not on the bark
     v[..., :3] *= 1 + (np.array(tint, np.float32) - 1) * leaf
-    v[..., :3] = np.clip(v[..., :3] * (lum / max(v[..., :3][f].mean(), 1)), 0, 255); return Image.fromarray(v.astype(np.uint8))
+    v[..., :3] = np.clip(v[..., :3] * (lum / max(v[..., :3][f].mean(), 1)), 0, 255)
+    if kind == 'pine': v[..., :3] = needles(v[..., :3] / 255, (0.90, 1.10, 0.66)) * 255
+    if kind == 'conifer': v[..., :3] = needles(v[..., :3] / 255, (0.88, 1.10, 0.62), 0.45) * 255
+    return Image.fromarray(v.astype(np.uint8))
 
 
 # broadleaved trees of an Italian wood. The scanned models with an open licence are tropical (wide, flat crowns), so only their

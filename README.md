@@ -4,8 +4,12 @@
 
 © 2026 Andrea De Bortoli — [github.com/andreadebortoli01](https://github.com/andreadebortoli01)
 
-Builds **Assetto Corsa** rally stages and hill climbs from real Italian roads. Pick start and finish on a map: the tool
-downloads the data, builds the track and installs it into AC.
+Builds **Assetto Corsa** tracks from real Italian roads: pick the place on a map, the tool downloads the data, builds the track and
+installs it into AC. Two kinds of track:
+
+- **Special stage** (start and finish): the way to follow is marked with yellow arrows before the junctions and in yellow on the
+  mini map; the streets around it are built too (up to about 450 m) and can be driven
+- **Open world** (one point and a size, 2 to 4 km): every drivable road of the square, no start, no finish, go where you like
 
 Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 
@@ -34,11 +38,18 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/
   pylons and power lines; delineators and bend chevrons are placed by rule, they are not real positions
 - Guardrails at their real position where OpenStreetMap has them; where nobody has mapped any they are estimated on the steepest
   drops, and the log says so (see `guardrails` below). Walls, stage closures and an area boundary, all with collision
-- Start/finish signs and gantry, a verified AI line (minimap), replay cameras, CSP config
+- Special stages: start/finish signs and gantry, yellow direction arrows before the junctions and where the stage turns off
+- A verified AI line, mini map, replay cameras, CSP config
 - Cover picture: a photo of the finished 3D stage with name, length, climb, outline and height profile
 - Automatic quality reports (`build/tracks/<id>_report.txt`, `<id>_terrain_report.txt`, `<id>_roads_report.txt`, `<id>_profile.png`)
 
-## Usage
+## Install
+
+Download the installer from the [latest release](https://github.com/andreadebortoli01/ac-stage-builder/releases/latest): it carries
+everything and needs no administrator rights. It is not signed with a paid certificate, so Windows SmartScreen may show a notice
+the first time ("More info", then "Run anyway").
+
+## Usage from the source
 
 ```
 pip install -r requirements.txt
@@ -54,6 +65,10 @@ with terrain, houses and trees around them, outside the timed course).
 
 `guardrails` says where they go: `"auto"` (default: OSM positions, estimated only where the area has none mapped), `"osm"` (only
 the mapped ones), `"off"`, or your own list of `[side, from km, to km]`, e.g. `[["R", 1.20, 1.45], ["L", 3.0, 3.2]]`.
+
+Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres) builds every drivable road of the
+square with terrain, houses and trees; the car starts at the centre, there is no start or finish, and an invisible wall closes the
+edge (example `stages/maser_zona.json`). The easiest way is the map page: choose "Zona open world" and click the centre.
 
 Ice circuits: a config with `"type": "ice"`, a `center` on a flat area (e.g. a frozen lake), `axis_deg` and `plaza`
 (length, width in metres) builds a closed drift loop on cleared ice between snowbanks, with snowy terrain, conifers,
