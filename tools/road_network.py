@@ -241,6 +241,20 @@ class Heights:
         return np.where(none, own_y, (w * y).sum(1) / np.maximum(w.sum(1), 1e-30))
 
 
+def between_walls(walls, q, tg, lf, s, wl, wr, air):
+    """half widths left and right that keep 35 cm from the houses (the real width is seldom known: where a wall stands on the estimated
+    road, the road is narrower there). walls: KD-tree of points along the outlines"""
+    d, j = walls.query(q, k=48, distance_upper_bound=float(max(wl.max(), wr.max())) + 1.5); ok = np.isfinite(d); v = walls.data[np.minimum(j, walls.n - 1)] - q[:, None]
+    al, la = (v * tg[:, None]).sum(-1), (v * lf[:, None]).sum(-1); ok &= (np.abs(al) < 1.3) & ~air[:, None]; out = []
+    for sg in (1, -1):
+        w = np.where(ok & (la * sg > 0.9), la * sg, np.inf).min(1) - 0.35; w = np.maximum(w, 1.15)           # (a wall across the middle: a passage, or a mapping error)
+        ds = np.maximum(np.diff(s), 0.05)
+        for i in range(1, len(w)): w[i] = min(w[i], w[i - 1] + 0.3 * ds[i - 1])        # narrows and widens gradually
+        for i in range(len(w) - 2, -1, -1): w[i] = min(w[i], w[i + 1] + 0.3 * ds[i])
+        out.append(w)
+    return out
+
+
 def _limit(y, ds, g):
     def f(h):
         h = h.copy()
@@ -275,7 +289,7 @@ class Surface:
 
 
 # ------------------------------------------------------------------ 2. geometry and heights
-def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, kind, near, ends=None, log=print):
+def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, kind, near, ends=None, log=print, walls=None):
     """course(V) / pkg(V) -> (distance from the edge, < 0 inside; height; course index), arms = side arms of the roundabouts,
     ground(V) -> height, half_width(tags), kind(tags) -> material, near(V, wid) -> samples to build
     ends {node: (half width, left vector)}: the two ends of the course, where a road simply goes on
@@ -302,7 +316,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             state[id(p)] = 2; order.append(p); stack.pop()
     st = order
     at_node = defaultdict(list)          # placed roads by node
-    placed = []; strips = []; mouths = []; stat = dict(cut=0, over=0, deep=0.0); geo = []; line = []
+    placed = []; strips = []; mouths = []; stat = dict(cut=0, over=0, deep=0.0, walls=0.0); geo = []; line = []
     for p in st:                         # --- geometry on a 2 m grid
         q0 = np.array([xz[n] for n in p['nodes']], float); closed = p['closed'] and len(q0) > 3
         s, q, L = _resample(q0, GRID); node_s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q0, axis=0), axis=1))]
@@ -408,6 +422,8 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
         lim = 0.9 / np.maximum(np.abs(kap), 1e-3); wl, wr = hw + ad, hw + ad            # inside of a tight bend: no folds
         wl = np.where(kap < 0, np.minimum(wl, lim), wl); wr = np.where(kap > 0, np.minimum(wr, lim), wr); n = len(q)
         cl, cr = (np.interp(rs, s, minimum_filter1d(c_[hf.off[gi]:hf.off[gi + 1]], 3)) for c_ in cap); wl, wr = np.minimum(wl, cl), np.minimum(wr, cr)
+        if walls is not None:
+            hl, hr = between_walls(walls, q, tg, lf, rs, wl, wr, air); stat['walls'] += float(np.gradient(rs)[(hl < wl - 0.05) | (hr < wr - 0.05)].sum()); wl, wr = np.minimum(wl, hl), np.minimum(wr, hr)
         # --- another sheet right next to a widened corner: narrower, so that they do not touch
         near_r = [(0, course, lambda V: course(V)[:2], course.lo, course.hi)] + [(r['gi'], sf, lambda V, sf=sf: sf.at(V)[:2], sf.lo, sf.hi) for r, sf in placed]
         lo, hi = q.min(0) - 7, q.max(0) + 7; near_r = [x for x in near_r if not ((x[3] > hi).any() or (x[4] < lo).any())]
@@ -451,8 +467,8 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
                                wdt=float(np.median(hw[sl])), yl=yl[sl].copy(), yr=yr[sl].copy(), y5=Y5[:, sl].copy(), bent=bent[sl].copy(), e5=ins[:, sl].copy(), mname=km[j][0], bridge=km[j][1],
                                portal=(j > 0 and bool(deep[j - 1]), e_ + 2 < n and bool(deep[e_ + 2]))))       # the tunnel begins right before / after this strip
             j = e_ + 1
-    log('side roads: %d OSM ways joined into %d roads, %d strips, %.1f km; %d pass over / under the course, %d cut there (not enough height), %.0f m in tunnels' % (
-        len(ways), len(placed), len(strips), sum(s_['sl'][-1] - s_['sl'][0] for s_ in strips) / 1000, stat['over'], stat['cut'], stat['deep']))
+    log('side roads: %d OSM ways joined into %d roads, %d strips, %.1f km; %d pass over / under the course, %d cut there (not enough height), %.0f m in tunnels, %.0f m narrowed between houses' % (
+        len(ways), len(placed), len(strips), sum(s_['sl'][-1] - s_['sl'][0] for s_ in strips) / 1000, stat['over'], stat['cut'], stat['deep'], stat['walls']))
     return strips, mouths
 
 

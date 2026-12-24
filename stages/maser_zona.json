@@ -1,0 +1,6 @@
+{
+  "id": "maser_zona", "type": "zone", "name": "Maser open world", "banner": "MASER OPEN WORLD", "subtitle": "Zona libera 3 x 3 km",
+  "description": "Zona open world attorno a Maser (TV): tutte le strade di OpenStreetMap in 3 x 3 km, quote DTM TINITALY 10 m.",
+  "city": "Maser (TV)", "country": "Italy", "year": 2026, "tags": ["free roam", "open world", "Italy", "tarmac"],
+  "center": [45.8155, 11.966], "size_m": 3000, "waypoints": [[45.8155, 11.966]], "finish": [45.8155, 11.966], "margin_m": 2200
+}

@@ -377,6 +377,18 @@ def _building_clearance():
     return cKDTree(np.concatenate(pts)).query(np.c_[CX, CZ], distance_upper_bound=30.0)[0]
 
 
+def house_walls():
+    """KD-tree of a point every 40 cm along the outline of every house near the roads that are built"""
+    pts = []
+    for w in WAYS.values():
+        ns = [n for n in w['nodes'] if n in NODES]
+        if w['tags'].get('building', 'no') == 'no' or len(ns) < 4: continue
+        p = np.array([node_xz(n) for n in ns])
+        if near_dist(p[:1, 0], p[:1, 1])[0] > 500: continue
+        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; s_ = np.arange(0, L[-1], 0.4); pts.append(np.c_[np.interp(s_, L, p[:, 0]), np.interp(s_, L, p[:, 1])])
+    return cKDTree(np.concatenate(pts)) if pts else None
+
+
 COURSE_TAGS = [WAYS[names0[s_][2]]['tags'] for s_ in SEG]
 _bw = [road_profile.base_width(WAYS[names0[s_][2]]['tags'], names0[s_][0], names0[s_][1], CFG.get('widths')) for s_ in SEG]
 CLEAR = _building_clearance()
@@ -2859,7 +2871,14 @@ def build_buildings():
     def G_(key): return groups.setdefault(key, [[], [], [], []])
     def put(key, P, N, UV, I):
         g = G_(key); g[0].append(np.asarray(P, float)); g[1].append(np.asarray(N, float)); g[2].append(np.asarray(UV, float)); g[3].append(np.asarray(I))
-    nb = on_road = 0
+    nb = on_road = 0; PASSAGES = []          # roads that go through a house (OSM tunnel=building_passage): both ends of every piece, half width, heights
+    for w in WAYS.values():
+        t = w['tags']; ns = [n for n in w['nodes'] if n in NODES]
+        if t.get('tunnel') != 'building_passage' or t.get('highway') not in ROADT or len(ns) < 2: continue
+        q = np.array([node_xz(n) for n in ns])
+        if near_dist(q[:, 0], q[:, 1]).min() > 450: continue
+        q[0] -= (q[1] - q[0]) / (np.linalg.norm(q[1] - q[0]) + 1e-9) * 0.6; q[-1] += (q[-1] - q[-2]) / (np.linalg.norm(q[-1] - q[-2]) + 1e-9) * 0.6; y = road_under(q[:, 0], q[:, 1])
+        for a, b, ya, yb in zip(q[:-1], q[1:], y[:-1], y[1:]): PASSAGES.append((a, b, min(side_hw(t), 2.2), ya, yb, float(np.linalg.norm(b - a))))
     RUSTIC_T = ('barn', 'farm_auxiliary', 'shed', 'industrial', 'warehouse', 'commercial', 'garage', 'garages', 'greenhouse',
                 'hut', 'stable', 'cowshed', 'roof', 'carport', 'service')
     for wid, w in WAYS.items():
@@ -2875,7 +2894,7 @@ def build_buildings():
                                 for a_, b_ in zip(poly, np.roll(poly, -1, 0))])
         pd, pi = road_dist(dense[:, 0], dense[:, 1])
         if (pd < HW[pi] + 0.6).any(): continue          # any part of the footprint on the asphalt -> skip
-        if ZONE and (side_out(dense) < 0.25).any(): on_road += 1; continue
+        if side_blocked(dense): on_road += 1; continue
         area = 0.5 * abs(np.dot(poly[:, 0], np.roll(poly[:, 1], 1)) - np.dot(poly[:, 1], np.roll(poly[:, 0], 1)))
         if area < 10: continue
         hr = np.random.default_rng(int(wid))
@@ -2896,11 +2915,20 @@ def build_buildings():
         if rustic: fkey = 'rustic%d' % (int(wid) % len(RUSTIC))
         else: fkey = ('facadeg%d' if hr.random() < 0.3 else 'facade%d') % (int(wid) % len(FACADES))
         near = dd[0] < 45 or ZONE is not None and zone_out(*cen) < ZONE_WALL          # solid wherever a car can get
+        thru = [q_ for q_ in PASSAGES if np.hypot(*(q_[0] - cen)) < 80 + q_[5]]
         # walls: plinth (y0..ybase+0.4) + facade (ybase..yt)
         for k in range(n):
             a, b = poly[k], poly[(k + 1) % n]; L = np.linalg.norm(b - a)
             if L < 0.05: continue
-            nn = np.array([b[1] - a[1], 0, -(b[0] - a[0])]) / L
+            nn = np.array([b[1] - a[1], 0, -(b[0] - a[0])]) / L; open_ = False
+            for p_, q_, w_, y_p, y_q, _ in thru:          # a road goes in under the house: dark archway, and this wall does not stop the cars
+                M_ = np.c_[b - a, p_ - q_]; dt_ = np.linalg.det(M_)
+                if abs(dt_) < 1e-6: continue
+                u_, v_ = np.linalg.solve(M_, p_ - a)
+                if not (0 <= u_ <= 1 and 0 <= v_ <= 1): continue
+                open_ = True; c0, c1 = max(u_ * L - w_, 0.1), min(u_ * L + w_, L - 0.1); yr_ = y_p + (y_q - y_p) * v_; t_ = (b - a) / L; o_ = nn[[0, 2]] * 0.04
+                Pp_ = np.array([[*(a + t_ * c_ + o_), h_] for c_, h_ in ((c0, yr_ - 0.3), (c1, yr_ - 0.3), (c1, min(yr_ + 3.4, yt - 0.3)), (c0, min(yr_ + 3.4, yt - 0.3)))])[:, [0, 2, 1]]
+                put(('tunnel_dark', False), Pp_, [nn] * 4, [(0, 0)] * 4, facing(Pp_, np.array([0, 1, 2, 0, 2, 3]), nn))
             nmod = max(1, int(round(L / 3.2))) if L > 2.2 else L / 3.2
             um = nmod / 2.0
             quads = [('plinth', y0, ybase + 0.05, ((ybase + 0.05 - y0) / 2, 0), (0, 0), L / 2)]
@@ -2915,7 +2943,7 @@ def build_buildings():
                     vb2 = va - (yb_ - ya) / floor_h * 0.5
                     UV = [(0, va), (ur, va), (ur, vb2), (0, vb2)]
                 I = facing(np.array(P), np.array([0, 1, 2, 0, 2, 3]), nn)
-                put((key, near), P, [nn] * 4, UV, I)
+                put((key, near and not open_), P, [nn] * 4, UV, I)
         c, e, nv, ha, hb, rarea = min_rect(poly)
         e3 = np.array([e[0], 0, e[1]]); n3 = np.array([nv[0], 0, nv[1]]); c3 = np.array([c[0], 0, c[1]])
         rect_ok = area / max(rarea, 1e-6) > 0.93            # only a real rectangle gets the two-slope roof, the others one of their own shape
@@ -3053,7 +3081,7 @@ def build_buildings():
             if nv_ > 50000: flush()
         flush()
     print('buildings', nb)
-    if ZONE: print('zone: %d buildings left out because a side road touches them' % on_road)
+    print('houses left out because a side road runs through them: %d' % on_road)
 
 
 # ============================================================== guardrails
@@ -3210,7 +3238,7 @@ def plan_side_roads():
 
     arms = [a_ for rb in ROUNDABOUTS for a_ in (rb.get('pkg') or {}).get('arms', []) if not a_['course']]
     pkg = lambda V: (pkg_sdf(V[:, 0], V[:, 1]), np.nan_to_num(pkg_h(V[:, 0], V[:, 1])), None)
-    strips, mouths = road_network.plan(ways, xz, skip, on, _Course({n: xz[n] if n in xz else node_xz(n) for n in on}), pkg, arms, lambda V: ground0(V[:, 0], V[:, 1]), side_hw, side_kind, near, ends)
+    strips, mouths = road_network.plan(ways, xz, skip, on, _Course({n: xz[n] if n in xz else node_xz(n) for n in on}), pkg, arms, lambda V: ground0(V[:, 0], V[:, 1]), side_hw, side_kind, near, ends, walls=house_walls())
     SIDE_MOUTHS.extend(mouths)
     for st in strips:
         n = len(st['q']); l_ = st['q'] + st['lf'] * st['wl'][:, None]; r_ = st['q'] - st['lf'] * st['wr'][:, None]
@@ -3251,7 +3279,9 @@ _SR = None
 def side_rows_tree():
     """_side_rows and its KD-tree, computed once (the side roads do not change after plan_side_roads)"""
     global _SR
-    if _SR is None: c = _side_rows(); _SR = (c, cKDTree(c['q']) if c is not None else None)
+    if _SR is None:
+        c = _side_rows(); _SR = (c, cKDTree(c['q']) if c is not None else None)
+        if c is not None: c['end'] = np.concatenate([np.minimum(s_['sl'] - s_['sl'][0], s_['sl'][-1] - s_['sl']) for s_ in SIDE_STRIPS if not s_['bridge']])          # metres to the nearer end of the strip
     return _SR
 
 
@@ -3260,6 +3290,15 @@ def side_out(P):
     P = np.asarray(P, float).reshape(-1, 2); c, kd_ = side_rows_tree()
     if c is None or not len(P): return np.full(len(P), np.inf)
     return np.concatenate([_side_eval(c, kd_, P[a:a + 50000])[3].min(1) for a in range(0, len(P), 50000)])
+
+
+def side_blocked(P):
+    """does this outline (a point every 50 cm) cross the middle of a side road? A wall at the edge of the road is a narrow street, not an obstacle"""
+    c, kd_ = side_rows_tree()
+    if c is None: return False
+    dk, j = kd_.query(P, k=min(6, len(c['q'])), distance_upper_bound=3.0); ok = np.isfinite(dk); j = np.minimum(j, len(c['q']) - 1); d = P[:, None] - c['q'][j]
+    ok &= c['end'][j] > 4.0          # (a drive that ends at the house)
+    return bool((ok & (np.abs((d * c['tg'][j]).sum(-1)) < 1.1) & (np.abs((d * c['lf'][j]).sum(-1)) < 0.95)).any())
 
 
 def road_under(X, Z):
