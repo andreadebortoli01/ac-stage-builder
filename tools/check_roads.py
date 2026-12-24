@@ -93,7 +93,7 @@ def main(sid, tris=None, course_edges=None):
         n = [len(q) for q, _ in lines]; P = np.concatenate([q for q, _ in lines]); y, k = R.top(P[:, 0], P[:, 1]); o = 0; g_ = s_ = kink = 0; miss = 0.0
         for (q, nm), m in zip(lines, n):
             yy, kk = y[o:o + m], k[o:o + m]; o += m
-            if Z is not None: yy, kk = below_decks(R, q, yy, kk)
+            yy, kk = below_decks(R, q, yy, kk)
             road = (kk == 0) | (kk == 1); near = inside(q)
             for a, b in runs(~road & near):
                 g_ += 1; miss += (b - a) * DS; bad.append((label + ' interrupted', (b - a) * DS, q[(a + b) // 2], nm))
@@ -101,7 +101,7 @@ def main(sid, tris=None, course_edges=None):
             if m > 2: j[1:-1] = np.where(ok & near[1:-1], np.abs(np.where(np.isfinite(yy), yy, 0)[2:] - 2 * np.where(np.isfinite(yy), yy, 0)[1:-1] + np.where(np.isfinite(yy), yy, 0)[:-2]), 0)
             for a, b in runs(np.convolve(j > STEP_H, np.ones(3), 'same') > 0):
                 c0, c1 = max(a - 1, 0), min(b + 1, m); f = np.arange(0, (c1 - c0 - 1) * DS + 1e-9, 0.05); x = np.arange(c0, c1) * DS - c0 * DS
-                r = np.c_[np.interp(f, x, q[c0:c1, 0]), np.interp(f, x, q[c0:c1, 1])]; fy, fk = R.top(r[:, 0], r[:, 1]) if Z is None else under(R, r[:, 0], r[:, 1], yy[c0:c1].max() + 1.0); d_ = np.diff(fy); ok_ = (fk[1:] >= 0) & (fk[:-1] >= 0) & (fk[1:] < 2) & (fk[:-1] < 2)
+                r = np.c_[np.interp(f, x, q[c0:c1, 0]), np.interp(f, x, q[c0:c1, 1])]; fy, fk = under(R, r[:, 0], r[:, 1], yy[c0:c1].max() + 1.0); d_ = np.diff(fy); ok_ = (fk[1:] >= 0) & (fk[:-1] >= 0) & (fk[1:] < 2) & (fk[:-1] < 2)
                 if not ok_.any(): continue
                 d_ = np.where(ok_, np.abs(d_ - np.median(d_[ok_])), 0); h = float(d_.max())
                 if h > 0.03: s_ += 1; bad.append((label + ' step', h, r[int(np.argmax(d_))], nm))
