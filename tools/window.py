@@ -47,6 +47,7 @@ def icon(storage):
 def show(url, storage, busy=lambda: False, stop=lambda: None):
     """opens the window and comes back when it is closed. busy() = a track is being built: closing asks first, then stop()"""
     import webview
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ACStageBuilder.App')          # its own button and logo on the taskbar, not Python's
     w = webview.create_window(TITLE, url, js_api=Api(), width=1360, height=860, min_size=(900, 600), background_color='#12161c', text_select=True)
 
     def closing():
