@@ -1,0 +1,6 @@
+{
+  "id": "cornuda_maser_onigo_zona", "type": "zone", "name": "Cornuda - Maser - Onigo open world", "banner": "CORNUDA MASER ONIGO", "subtitle": "Zona libera 6.4 x 6.4 km",
+  "description": "Zona open world da Cornuda a Maser e Onigo (TV): tutte le strade di OpenStreetMap in 6.4 x 6.4 km, quote DTM TINITALY 10 m.",
+  "city": "Cornuda (TV)", "country": "Italy", "year": 2026, "tags": ["free roam", "open world", "Italy", "tarmac"],
+  "center": [45.8330, 11.9902], "size_m": 6400, "waypoints": [[45.8330, 11.9902]], "finish": [45.8330, 11.9902], "margin_m": 3900
+}
