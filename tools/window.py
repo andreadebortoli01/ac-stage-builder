@@ -44,6 +44,14 @@ def icon(storage):
     except Exception: return None
 
 
+def agent():
+    """user agent of WebView2 with the name of the program: the map services want to know who is asking"""
+    from webview.platforms import winforms          # noqa (loads the WebView2 assembly)
+    from Microsoft.Web.WebView2.Core import CoreWebView2Environment
+    v = str(CoreWebView2Environment.GetAvailableBrowserVersionString()).split('.')[0]
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36 Edg/%s.0.0.0 ACStageBuilder/1.2' % (v, v)
+
+
 def show(url, storage, busy=lambda: False, stop=lambda: None):
     """opens the window and comes back when it is closed. busy() = a track is being built: closing asks first, then stop()"""
     import webview
@@ -56,4 +64,4 @@ def show(url, storage, busy=lambda: False, stop=lambda: None):
         stop(); return True
     w.events.closing += closing
     os.makedirs(storage, exist_ok=True)
-    webview.start(gui='edgechromium', private_mode=False, storage_path=storage, icon=icon(storage))
+    webview.start(gui='edgechromium', private_mode=False, user_agent=agent(), storage_path=storage, icon=icon(storage))
