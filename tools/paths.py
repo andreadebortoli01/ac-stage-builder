@@ -4,7 +4,7 @@ APP  - read-only program files (tools/*.py, docs/logo.svg, default stages)
 WORK - writable folder for stages/, data/, build/ (repo root when run from source,
        <install dir>/work when frozen, or ACSB_HOME if set)
 """
-import os, sys, re, json, glob, shutil
+import os, sys, re, json, glob, math, shutil
 
 FROZEN = getattr(sys, 'frozen', False)
 APP = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +13,12 @@ for _d in ('', 'stages', 'data', 'build', os.path.join('build', 'tracks')):
     os.makedirs(os.path.join(WORK, _d), exist_ok=True)
 CONFIG = os.path.join(WORK, 'config.json')
 DEFAULT_AC = 'C:/Program Files (x86)/Steam/steamapps/common/assettocorsa'
+
+
+def metres_per_degree(lat):
+    """length in metres of one degree of longitude and of latitude at this latitude (WGS84)"""
+    a = math.radians(lat)
+    return 111412.84 * math.cos(a) - 93.5 * math.cos(3 * a) + 0.118 * math.cos(5 * a), 111132.92 - 559.82 * math.cos(2 * a) + 1.175 * math.cos(4 * a)
 
 
 def py_cmd(script, *args):

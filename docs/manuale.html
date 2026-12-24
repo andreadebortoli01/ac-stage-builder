@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manuale - AC Stage Builder</title>
+<meta name="description" content="Come creare una pista di Assetto Corsa da una strada vera: percorso, zona, GeoJSON, allestimento gara e problemi comuni.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<style>
+@font-face{font-family:Archivo;src:url(fonts/archivo.woff2) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+:root{--ink:#15181b;--mut:#555d64;--line:#cfd5d8;--soft:#eef1f2;--yel:#ffd21e} *{box-sizing:border-box;min-width:0} html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.6 Archivo,'Segoe UI',Arial,sans-serif} a{color:inherit;text-underline-offset:3px} :focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px #fff,0 0 0 8px var(--yel)}
+h1,h2,h3{margin:0;font-stretch:112%;font-weight:800;letter-spacing:-.02em;line-height:1.1} h1{font-size:clamp(2.1rem,4.6vw,3.6rem)} h2{font-size:clamp(1.5rem,2.4vw,2.1rem)} h3{margin-top:26px;font-size:1.15rem}
+header{padding:34px max(22px,5vw);background:var(--ink);color:#fff;border-bottom:6px solid var(--yel)} header p{max-width:62ch;margin:14px 0 0;color:#c9d0d4} header img{width:40px;height:40px;display:block;margin-bottom:18px}
+.g{display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,3.4fr);gap:clamp(24px,5vw,72px);max-width:1240px;margin:0 auto;padding:36px max(22px,5vw) 80px} nav{position:sticky;top:16px;align-self:start;display:grid} nav a{padding:7px 0;font-weight:600}
+section{max-width:74ch;padding:0 0 34px;margin-bottom:34px;border-bottom:1px solid var(--line)} section:last-child{border:0} p,ul,ol,table{margin:12px 0 0} ul,ol{padding-left:22px} li{margin-top:7px} code{font:.92em Consolas,monospace;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:.96rem} th,td{padding:9px 14px 9px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top} thead th{border-bottom:3px solid var(--ink)} .t{overflow-x:auto}
+.n{margin-top:16px;padding:13px 16px;border-left:7px solid var(--yel);background:var(--soft)} figure{margin:18px 0 0} figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line)} figcaption{margin-top:7px;font-size:.88rem;color:var(--mut)}
+@media(max-width:800px){.g{grid-template-columns:minmax(0,1fr)} nav{position:static;grid-template-columns:1fr 1fr;gap:0 18px}} @media print{nav{display:none} .g{display:block}}
+</style>
+</head>
+<body>
+<header><img src="logo.svg" alt=""><h1>Manuale</h1><p>Come creare una pista di Assetto Corsa da una strada vera con AC Stage Builder. Per una prova servono pochi clic; il resto del manuale ti serve quando vuoi rifinirla o qualcosa non va.</p></header>
+<div class="g">
+<nav aria-label="Capitoli"><a href="#subito">La prima pista</a><a href="#prova">Prova speciale</a><a href="#zona">Zona open world</a><a href="#cerca">Cercare vie e incroci</a><a href="#geojson">Importare un GeoJSON</a><a href="#gara">Allestimento gara</a><a href="#crea">Creare e guidare</a><a href="#modifica">Modificare una pista</a><a href="#fluido">Se il gioco scatta</a><a href="#problemi">Problemi comuni</a><a href="#condividere">Condividere</a></nav>
+<div>
+<section id="subito"><h2>La prima pista</h2>
+<ol><li>Apri <b>AC Stage Builder</b>. La prima volta controlla in fondo che la cartella di Assetto Corsa sia giusta.</li>
+<li>Scegli <b>Prova speciale</b>.</li><li>Fai clic sulla strada da cui parti, poi sull'arrivo. Il percorso compare in giallo.</li>
+<li>Controlla lunghezza, dislivello e profilo.</li><li>Premi <b>Crea la prova e installa in AC</b> e aspetta.</li>
+<li>In Content Manager scegli la pista e guida.</li></ol>
+<p class="n">Serve internet per scaricare i dati. Una prova da 4 a 8 km chiede qualche minuto, una zona grande può superare il quarto d'ora.</p></section>
+
+<section id="prova"><h2>Prova speciale</h2>
+<p>Una prova ha una partenza, un arrivo e, se vuoi, delle tappe in mezzo. In pista delle frecce gialle dicono dove girare. Anche le strade attorno sono costruite.</p>
+<div class="t"><table><thead><tr><th>Per fare questo</th><th>Fai così</th></tr></thead><tbody>
+<tr><td>Passare da una strada precisa</td><td>Scegli <b>Tappa intermedia</b> e fai clic su quella strada</td></tr>
+<tr><td>Allungare la prova</td><td>Scegli <b>Nuovo arrivo</b> e fai clic più avanti</td></tr>
+<tr><td>Spostare un punto</td><td>Trascinalo sulla mappa</td></tr>
+<tr><td>Togliere un punto</td><td>Clic destro sul punto, o la × nell'elenco</td></tr>
+<tr><td>Cambiare l'ordine</td><td>Le frecce ↑ e ↓ nell'elenco delle tappe</td></tr>
+<tr><td>Tornare indietro</td><td><b>Annulla</b>; <b>Ricomincia</b> toglie tutto</td></tr></tbody></table></div>
+<p>Se conosci la lunghezza ufficiale della prova puoi scriverla: il programma sposta la partenza per rispettarla. Le quote dell'anteprima sono approssimate, quelle della pista sono più precise.</p></section>
+
+<section id="zona"><h2>Zona open world</h2>
+<p>Una zona è un quadrato con tutte le strade che si possono guidare, senza traguardo. Scegli <b>Zona open world</b>, fai clic dove deve partire l'auto e scegli il lato, da 2 a 4 km.</p>
+<ul><li>L'auto parte dalla strada più vicina al punto.</li><li>Con <b>Aggiunge una tappa</b> crei un giro consigliato, segnato da frecce gialle: servono almeno due tappe dentro il quadrato.</li><li>Più la zona è grande e piena di case, più pesa nel gioco. Se il tuo PC non è recente parti da 2 km.</li></ul></section>
+
+<section id="cerca"><h2>Cercare vie e incroci</h2>
+<p>Nella casella di ricerca puoi scrivere:</p>
+<ul><li>un paese o un luogo: <code>Pedavena</code></li><li>una via: <code>Via Roma, Feltre</code></li><li>un incrocio, con le due vie: <code>Via Giuseppe Garibaldi / Via Roma, Feltre</code></li></ul>
+<p><b>Vai</b> ti porta sul posto, <b>Aggiungi</b> lo mette nel percorso. Se i risultati sono più di uno, scegli quello giusto dall'elenco. Scrivi sempre anche il paese: le vie con lo stesso nome sono tantissime. I nomi sono quelli di OpenStreetMap e possono essere diversi dal cartello.</p></section>
+
+<section id="geojson"><h2>Importare un GeoJSON</h2>
+<p>Se hai già un tracciato, premi <b>Importa GeoJSON</b> e scegli il file.</p>
+<div class="t"><table><thead><tr><th>Nel file c'è</th><th>Diventa</th></tr></thead><tbody>
+<tr><td>Una linea</td><td>Il percorso di una prova, dalla sua prima all'ultima posizione</td></tr><tr><td>Più linee che si toccano</td><td>Un percorso solo; se sono staccate, conta la più lunga</td></tr>
+<tr><td>Dei punti</td><td>Partenza, tappe e arrivo, nell'ordine del file</td></tr><tr><td>Un'area</td><td>Una zona open world che la contiene</td></tr></tbody></table></div>
+<p>La linea del file resta tratteggiata in blu. Il percorso segue comunque le strade di OpenStreetMap: se in un punto si allontana, il programma ti avvisa e puoi trascinare i punti. Le coordinate devono essere in gradi (WGS84), dentro l'Italia, e il file sotto i 20 MB.</p></section>
+
+<section id="gara"><h2>Allestimento gara</h2>
+<p>Qui metti in pista chicane, barriere, pubblico, commissari, ambulanza e parcheggio. La sezione sta sotto il percorso e vale per le prove e per le zone.</p>
+<h3>No o Sì</h3>
+<ul>
+<li><b>No</b> (all'inizio è così): niente allestimento. Gli oggetti che avevi già messo restano salvati e tornano quando scegli Sì.</li>
+<li><b>Sì, Automatico</b>: i posti li sceglie il programma. Mette commissari nelle curve e agli incroci, pubblico dal lato sicuro, transenne a partenza e arrivo, balle di paglia nei tornanti stretti. Ambulanza e parcheggio vanno vicino alla partenza, se c'è spazio. Le <b>chicane</b> non le mette mai: le aggiungi tu.</li>
+<li><b>Sì, Manuale</b>: il programma non mette niente da solo, scegli tutto tu.</li>
+</ul>
+<p>Se passi da Manuale ad Automatico, gli oggetti messi a mano si nascondono, tranne le chicane. Tornano quando riscegli Manuale.</p>
+<h3>Mettere un oggetto a mano</h3>
+<ol>
+<li>Premi il pulsante dell'oggetto, per esempio <b>Chicane</b>.</li>
+<li>Fai clic sulla strada, dal lato dove lo vuoi. Vanno bene anche le strade laterali.</li>
+<li>Cambia le opzioni nel riquadro e premi <b>Fatto</b>.</li>
+</ol>
+<p>Per spostarlo trascinalo, per modificarlo fai clic sul simbolo, per toglierlo fai clic destro. <b>Annulla</b> funziona anche qui. Puoi mettere fino a 200 oggetti.</p>
+<figure><img src="manuale-gara.webp" width="1180" height="832" loading="lazy" alt="La sezione Allestimento gara in Manuale: i pulsanti degli oggetti, le opzioni di una chicane e i simboli sulla mappa"><figcaption>Mappa © OpenStreetMap contributors</figcaption></figure>
+<h3>Oggetti</h3>
+<table>
+<tr><th>Oggetto</th><th>Cosa puoi scegliere</th></tr>
+<tr><td>Chicane</td><td>Balle di paglia o barriere di plastica, 3 o 4 ostacoli, varco da 3,2 a 6 m, lunghezza da 24 a 120 m</td></tr>
+<tr><td>Barriere</td><td>Balle, new jersey, pile di gomme, transenne o nastro, da 4 a 400 m</td></tr>
+<tr><td>Pubblico</td><td>Da 3 a 60 persone, su 4-60 m</td></tr>
+<tr><td>Commissari</td><td>Il lato della strada</td></tr>
+<tr><td>Ambulanza</td><td>Ambulanza, auto di soccorso o tutte e due</td></tr>
+<tr><td>Parcheggio</td><td>Da 6 a 80 posti</td></tr>
+</table>
+<p>L'auto passa attraverso nastro, pubblico e commissari. Contro tutto il resto ci sbatti.</p>
+<h3>Se una chicane diventa rossa</h3>
+<p>Il punto non va bene: curva troppo stretta, incrocio, ponte, oppure meno di 100 m dalla partenza o dall'arrivo. Se la lasci lì, il programma la sposta nel primo posto adatto entro 80 m. Se non lo trova non la mette, e lo scrive nel registro. La strada deve essere larga almeno 80 cm più del varco.</p>
+<p>In una pista mai creata prima, gli avvisi su ponti, curve e incroci possono arrivare solo durante la creazione.</p>
+<h3>Se un oggetto manca o si è spostato</h3>
+<p>Pubblico e commissari non vanno mai all'esterno di una curva: il programma li sposta in un punto sicuro. Ambulanza e parcheggio hanno bisogno di un posto libero e piano entro 60 m. In mezzo alle case spesso non c'è, e allora non vengono messi.</p>
+<h3>Persone e auto nei paesi</h3>
+<p>Ci sono anche con l'allestimento su No. Per toglierle, scrivi nel file della pista <code>"people": false</code> o <code>"car_parks": false</code>.</p>
+</section>
+
+<section id="crea"><h2>Creare e guidare</h2>
+<p>Mentre lavora, il programma mostra la fase in corso. Puoi fermarlo con <b>Ferma</b>. Se chiudi la finestra durante la creazione, la pista non viene installata.</p>
+<p>Alla fine il programma ripercorre tutte le strade per cercare buchi e gradini, e scrive cosa ha trovato nel <b>registro</b>, sotto "Dettagli tecnici". Poi copia la pista in Assetto Corsa. Se Content Manager era già aperto e non la vedi, riavvialo.</p>
+<p>Custom Shaders Patch non è obbligatorio. Se ce l'hai, le piste usano la sua erba, la pioggia e le luci di notte.</p></section>
+
+<section id="modifica"><h2>Modificare una pista</h2>
+<p>In alto, in <b>Riprendi una pista già creata</b>, scegli la pista, cambia quello che vuoi e ricreala. Se le cambi nome diventa una pista nuova e la vecchia resta.</p></section>
+
+<section id="fluido"><h2>Se il gioco scatta</h2>
+<p>Le zone grandi sono pesanti. Nelle impostazioni video di Assetto Corsa prova, in quest'ordine:</p>
+<ol><li><b>Riflessi, facce per fotogramma: da 6 a 2.</b> Con 6 il gioco ridisegna la scena sei volte ogni volta.</li><li>Risoluzione dei riflessi a 1024 e ombre a 2048.</li><li>Dettaglio del mondo un gradino più basso.</li><li>Con Custom Shaders Patch, riduci la distanza dell'erba.</li></ol>
+<p>Se non basta, crea una zona più piccola.</p></section>
+
+<section id="problemi"><h2>Problemi comuni</h2>
+<h3>"Percorso non trovato"</h3><p>Un punto è lontano da una strada, oppure il servizio che calcola il percorso è occupato. Sposta il punto sulla strada o riprova dopo un minuto.</p>
+<h3>Il server delle mappe non risponde</h3><p>I dati vengono da servizi gratuiti che a volte sono sovraccarichi. Le parti già scaricate restano salvate: riprova più tardi.</p>
+<h3>Una casa, un muro o una larghezza sono sbagliati</h3><p>Il programma usa quello che trova su OpenStreetMap e stima il resto. Il tipo di edificio, per esempio, spesso manca. Se correggi la mappa su <a href="https://www.openstreetmap.org/fixthemap">OpenStreetMap</a>, la prossima pista che scarica quei dati sarà migliore.</p>
+<h3>Windows mostra un avviso all'installazione</h3><p>Il programma non ha una firma a pagamento. Come controllare il file è spiegato nella <a href="https://andreadebortoli01.github.io/ac-stage-builder/it/privacy.html#security">pagina sulla sicurezza</a>.</p>
+<h3>Le mie piste dopo un aggiornamento</h3><p>Restano come sono. Per avere le novità devi ricrearle.</p></section>
+
+<section id="condividere"><h2>Condividere</h2>
+<p>Puoi condividere le piste, non venderle, sempre con il loro file <code>ATTRIBUTION.txt</code>. Prima controlla da dove partono: chi riceve la pista vede il luogo esatto. Se parte da casa tua, sposta la partenza.</p>
+<p>Le piste sono per un videogioco: non usarle per orientarti o per decidere come guidare sulla strada vera.</p>
+<p>&copy; 2026 Andrea De Bortoli &middot; <a href="https://andreadebortoli01.github.io/ac-stage-builder/it/">AC Stage Builder</a> &middot; <a href="https://andreadebortoli01.github.io/ac-stage-builder/it/privacy.html">Privacy, sicurezza e condizioni</a></p></section>
+</div></div>
+</body>
+</html>

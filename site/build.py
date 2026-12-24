@@ -165,6 +165,7 @@ for lang in LANGS:
              creatorimg='src="%s" srcset="%s" sizes="(max-width:1000px) 100vw, 760px" width="%d" height="%d"' % (src('creator', 1400), srcset('creator', (1400, 800)), 1400, CREATOR[1] * 1400 // CREATOR[0]), code=lang.upper(), git=GIT,
              steps=''.join('<li><h3>%s</h3><p>%s</p></li>' % (esc(a), esc(b)) for a, b in t['steps']), dls=li(t['dls']), els=li(t['els']),
              sourcep=esc(t['sourcep']).format(readme='<a href="%s#readme">README</a>' % GIT), csp=esc(t['csp']).format(csp='<a href="%s">%s</a>' % (CSP, CSP.split('//')[1].strip('/'))),
+             manp=esc(t['manp']).format(manual='<a href="%smanuale.html" hreflang="it">%s</a>' % (root, esc(t['manl']))),
              langs=''.join('<a href="%s%s" lang="%s" hreflang="%s"%s>%s</a>' % (root, '?lang=en' if l == 'en' else l + '/', l, l, ' aria-current="true"' if l == lang else '', LANGS[l]) for l in LANGS),
              alternates=''.join('<link rel="alternate" hreflang="%s" href="%s">' % (l, addr(l)) for l in LANGS) + '<link rel="alternate" hreflang="x-default" href="%s">' % URL,
              redirect='' if lang != 'en' else "<script>try{var l=/[?&]lang=en/.test(location.search)?'en':localStorage.lang||(navigator.language||'').slice(0,2);if(/^(%s)$/.test(l))location.replace(l+'/'+location.hash)}catch(e){}</script>" % '|'.join(order[1:]))

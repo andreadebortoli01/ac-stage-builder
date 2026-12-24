@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter, gaussian_filter1d, distance_transform
 from scipy.spatial import cKDTree
 from matplotlib.path import Path as MPath
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from paths import WORK as ROOT, APP
+from paths import WORK as ROOT, APP, metres_per_degree
 import kn5, dds
 
 CFG = json.load(open(next(a for a in sys.argv[1:] if a.endswith('.json')), encoding='utf8'))
@@ -18,7 +18,7 @@ DATA = os.path.join(ROOT, 'data', 'stages', TID)
 OUT = os.path.join(ROOT, 'build', 'tracks', TID)
 META = json.load(open(os.path.join(DATA, 'meta.json')))
 LAT0, LON0 = META['origin']
-MX = 111320 * math.cos(math.radians(LAT0)); MY = 110574.0
+MX, MY = metres_per_degree(LAT0)
 RNG = np.random.default_rng(11)
 
 

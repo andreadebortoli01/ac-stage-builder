@@ -41,10 +41,10 @@ def read(path, with_tex=False, with_geo=False):
         if cls == 1:
             n['m'] = np.array(r.f(16)).reshape(4, 4)
         elif cls == 2:
-            r.u8(); r.u8(); r.u8()
+            n['shadow'] = r.u8(); r.u8(); r.u8()
             nv = r.i(); vb = r.raw(nv * 44)
             ni = r.i(); ib = r.raw(ni * 2)
-            n['mat'] = r.i(); n['layer'] = r.i(); r.f(2); r.f(4); r.u8()
+            n['mat'] = r.i(); n['layer'] = r.i(); n['lod_in'], n['lod_out'] = r.f(2); r.f(4); n['renderable'] = r.u8()
             n['nv'] = nv; n['ni'] = ni
             if with_geo:
                 n['v'] = np.frombuffer(vb, '<f4').reshape(nv, 11); n['idx'] = np.frombuffer(ib, '<u2')

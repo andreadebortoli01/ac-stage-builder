@@ -7,7 +7,7 @@ import numpy as np, requests
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
-UA = {'User-Agent': 'ACStageBuilder/1.2.1'}          # the services ask for a name of its own
+UA = {'User-Agent': 'ACStageBuilder/1.3.0'}          # the services ask for a name of its own
 
 
 _NET = threading.local()
@@ -63,7 +63,13 @@ def fetch_osm(D, bb):
     for k in range(n):
         box = '%.6f,%.6f,%.6f,%.6f' % (cuts[k], lo0, cuts[k + 1], lo1)
         q = '(%s);(._;>;);out body qt;' % ''.join(['way["%s"](%s);' % (t, box) for t in ('highway', 'building', 'landuse', 'natural', 'barrier', 'power')] + ['node["%s"](%s);' % (t, box) for t in POI_KEYS])
-        try: el = overpass(q)
+        part = os.path.join(D, 'osm_part_%d_%d_%s.json' % (k + 1, n, box.replace(',', '_')))          # kept until the map is complete: a busy server costs one strip, not all of them
+        try:
+            if os.path.exists(part): el = json.load(open(part, encoding='utf8'))
+            else:
+                el = overpass(q)
+                with open(part + '.tmp', 'w', encoding='utf8') as f: json.dump(el, f)
+                os.replace(part + '.tmp', part)
         except SystemExit as e:
             if not old: raise
             print('osm: %s; going on with the file already here (no signs, lamps, barriers)' % e); return
@@ -75,6 +81,45 @@ def fetch_osm(D, bb):
             elif e['type'] == 'way': ways[str(e['id'])] = {'nodes': e['nodes'], 'tags': tags}
         print('  OSM %d/%d: %d nodi, %d elementi' % (k + 1, n, len(nodes), len(ways)), flush=True)
     with open(out, 'w') as f: json.dump({'nodes': nodes, 'ways': ways, 'poi': poi}, f)
+    for f in glob.glob(os.path.join(D, 'osm_part_*')): os.remove(f)
+
+
+def fetch_osm_extra(D, bb):
+    """osm_extra.json: railways, and the outlines of the buildings mapped as relations (id "r<relation>_<n>", in the form of closed ways)"""
+    out = os.path.join(D, 'osm_extra.json')
+    if os.path.exists(out): print('osm extra: cached'); return
+    box = '%.6f,%.6f,%.6f,%.6f' % (bb[0], bb[2], bb[1], bb[3])
+    try: el = overpass('(way["railway"~"^(rail|narrow_gauge|light_rail)$"](%s);node["railway"="level_crossing"](%s);relation["building"](%s););out body geom qt;' % (box, box, box), tries=4)
+    except SystemExit as e: print('osm extra: %s; going on without railways and buildings with a courtyard' % e); return
+    nodes = {}; ways = {}; poi = {}
+    for e in el:
+        tags = e.get('tags', {})
+        if e['type'] == 'node': nodes[str(e['id'])] = (e['lat'], e['lon']); poi[str(e['id'])] = tags
+        elif e['type'] == 'way': nodes.update({str(n): (g['lat'], g['lon']) for n, g in zip(e['nodes'], e['geometry'])}); ways[str(e['id'])] = {'nodes': e['nodes'], 'tags': tags}
+        elif e['type'] == 'relation':
+            seg = [[(g['lat'], g['lon']) for g in m['geometry'] if g] for m in e.get('members', []) if m['type'] == 'way' and m.get('role') in ('outer', 'outline', '') and m.get('geometry')]
+            k = 0
+            while seg:                   # the outer ring may come in pieces
+                r = seg.pop(0)
+                while r[0] != r[-1]:
+                    j = next((j for j, s in enumerate(seg) if r[-1] in (s[0], s[-1])), None)
+                    if j is None: break
+                    s = seg.pop(j); r = r + (s[1:] if s[0] == r[-1] else s[-2::-1])
+                if len(r) < 4 or r[0] != r[-1]: continue
+                n = ['r%d_%d_%d' % (e['id'], k, i) for i in range(len(r) - 1)]; nodes.update(zip(n, r)); ways['%d%02d' % (10 ** 12 + e['id'], k)] = {'nodes': n + n[:1], 'tags': {a: b for a, b in tags.items() if a != 'type'}}; k += 1
+    with open(out, 'w', encoding='utf8') as f: json.dump({'nodes': nodes, 'ways': ways, 'poi': poi}, f)
+    print('osm extra: %d railway lines, %d buildings from relations' % (sum('railway' in w['tags'] for w in ways.values()), sum('building' in w['tags'] for w in ways.values())))
+
+
+def fetch_osm_parking(D, bb):
+    """osm_parking.json: outlines of the car parks; without it only the aisles between the bays are known"""
+    out = os.path.join(D, 'osm_parking.json')
+    if os.path.exists(out): print('osm parking: cached'); return
+    try: el = overpass('way["amenity"="parking"](%.6f,%.6f,%.6f,%.6f);out body geom qt;' % (bb[0], bb[2], bb[1], bb[3]), tries=2)
+    except SystemExit as e: print('osm parking: %s; going on without the areas' % e); return
+    el = [e for e in el if e['type'] == 'way' and e.get('geometry')]; nodes = {str(n): (g['lat'], g['lon']) for e in el for n, g in zip(e['nodes'], e['geometry']) if g}
+    with open(out, 'w', encoding='utf8') as f: json.dump({'nodes': nodes, 'ways': {str(e['id']): {'nodes': e['nodes'], 'tags': e.get('tags', {})} for e in el}}, f)
+    print('osm parking: %d areas' % len(el))
 
 
 def fetch_tinitaly(D, bb):
@@ -285,6 +330,7 @@ def main(cfg_path):
             for j in [ex.submit(f, *a) for f, *a in jobs]: j.result()
     together((fetch_osm, D, meta['dem_bbox']), (fetch_tinitaly, D, meta['dem_bbox']), (fetch_far, D, meta['origin']),
              *([(fetch_canopy, D, meta['dem_bbox'])] if cfg.get('type') != 'ice' else []))
+    if cfg.get('type') != 'ice': fetch_osm_extra(D, meta['dem_bbox']); fetch_osm_parking(D, meta['dem_bbox'])
     fetch_s2(D)
     if cfg.get('type') != 'ice': fetch_far_photo(D)
     print('data ready ->', D)

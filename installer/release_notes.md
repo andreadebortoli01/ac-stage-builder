@@ -3,21 +3,18 @@ Builds Assetto Corsa tracks from real Italian roads.
 - **Special stage**: pick start, finish and any stops in between. Yellow arrows and the mini map show the way, the streets around it can be driven too.
 - **Open world**: pick one point and a size from 2 to 4 km. Every drivable road of the square, go where you like.
 
-**New in 1.2.1**
+**New in 1.3.0**
 
-- Security fix: while the program was open, another web site in your browser could send it commands, such as starting or stopping a build. Now it only answers its own window. Please update.
-- The map component is checked before it is used.
-- More complete credits, and a [privacy, security and terms](https://andreadebortoli01.github.io/ac-stage-builder/privacy.html) page.
+- Race equipment, off unless you choose Yes. Automatic places marshals, spectators, barriers, an ambulance and a car park; Manual lets you place them on the map. Chicanes are only placed by hand, and the AI line goes through their gaps.
+- Railways with tracks, bridges and level crossings. Churches and bell towers with their own shape, where OpenStreetMap has them.
+- Trees, shrubs and vines are now drawn by the program. New asphalt, houses, walls and guardrails.
+- Pavements, painted lines on the side roads, smoother roundabouts, short underpasses you can drive through.
+- A few people in the villages and parked cars in the car parks.
+- Search a junction by its two streets, such as `Via Garibaldi / Via Roma, Feltre`. Import a route, stops or a zone from a GeoJSON file.
+- Lighter tracks: fewer separate pieces, less detail far from the road. Large zones are still heavy.
+- [Manual](https://andreadebortoli01.github.io/ac-stage-builder/manuale.html) in Italian, also opened from the program.
 
-**From 1.2.0**
-
-- The program opens in its own window instead of the browser, with a new look and a button to choose the Assetto Corsa folder.
-- Underpass mouths no longer block the road above, and bridge decks no longer sag into the dip.
-- No strip of grass across roundabout exits on special stages. Fewer houses are left out beside drives.
-- Map data comes from Overpass and the satellite layer from Sentinel-2 cloudless. Credits are in the app and the third-party licences in the program folder.
-- Tracks may be shared but not sold: their satellite-derived pictures are CC BY-NC-SA 4.0.
-
-Tracks already built stay as they are: build them again to get the fixes.
+Tracks already built stay as they are: build them again to get the changes.
 
 **Install**: download the `.exe` below and open it. No administrator rights and no Python needed. The program is not signed with a paid
 certificate, so Windows SmartScreen may show a notice the first time: "More info", then "Run anyway".

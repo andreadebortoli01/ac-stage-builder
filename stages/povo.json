@@ -28,6 +28,9 @@
     11.151081028669566
   ],
   "margin_m": 1500,
+  "buildings": {
+    "64714366": "warehouse green"
+  },
   "extra_roads": [
     [
       [

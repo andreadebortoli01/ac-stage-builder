@@ -12,7 +12,7 @@ installs it into AC. Two kinds of track:
 - **Open world** (one point and a size, 2 to 4 km): every drivable road of the square, no finish line, go where you like; with a few
   stops it also gets a suggested tour, marked with the same arrows
 
-Project page: https://andreadebortoli01.github.io/ac-stage-builder/
+Project page: https://andreadebortoli01.github.io/ac-stage-builder/ · Manual, in Italian: https://andreadebortoli01.github.io/ac-stage-builder/manuale.html
 
 <p align="center"><img src="docs/img/povo_3-1280.webp" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo_3-1280.webp" width="49%" alt="Demo - Cevo"></p>
 
@@ -32,6 +32,8 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 - Elevation from the TINITALY 10 m DTM (INGV): robust profile with a grade limit and crest/dip checks
 - Bridges (deck, parapets, piers) with 5 m of room over the road below, side roads that enter the mountain at a tunnel mouth, sloping roundabouts with islands, blended
   junctions
+- Junctions decided by the street names (the road that goes on keeps its heights and lines, the others give way), every roundabout as one ring,
+  raised pavements where OpenStreetMap has them or houses stand on both sides, short underpasses open to traffic
 - Terrain, forests (OSM + Sentinel-2), contour-following vineyards, rock on cuttings, OSM buildings
 - Trees where they really stand and as tall as they really are (Meta / WRI canopy heights); species (chestnut, oak, beech, ash, birch,
   spruce, pine) from OSM leaf type or altitude, not surveyed one by one
@@ -40,6 +42,9 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 - Guardrails at their real position where OpenStreetMap has them; where nobody has mapped any they are estimated on the steepest
   drops, and the log says so (see `guardrails` below). Walls, stage closures and an area boundary, all with collision
 - Special stages: start/finish signs and gantry, yellow direction arrows before the junctions and where the stage turns off
+- Villages with a few people beside the roads and car parks with bays and parked cars (positions of the car parks from OSM; cars and
+  people are placed by rule)
+- Race equipment, if you want it: chicanes, barriers, spectators, marshals, ambulance, public parking
 - A verified AI line, mini map, replay cameras, CSP config
 - Cover picture: a photo of the finished 3D stage with name, length, climb, outline and height profile
 - Automatic quality reports (`build/tracks/<id>_report.txt`, `<id>_terrain_report.txt`, `<id>_roads_report.txt`, `<id>_profile.png`)
@@ -67,7 +72,38 @@ with terrain, houses and trees around them, outside the timed course).
 `guardrails` says where they go: `"auto"` (default: OSM positions, estimated only where the area has none mapped), `"osm"` (only
 the mapped ones), `"off"`, or your own list of `[side, from km, to km]`, e.g. `[["R", 1.20, 1.45], ["L", 3.0, 3.2]]`.
 
-Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres) builds every drivable road of the
+### Race equipment
+
+`event_auto: true` dresses the stage by itself: marshal posts at bends and junctions, spectators behind tape on the safe side of the road,
+crowd fences at the start and the finish, straw bales outside tight hairpins, an ambulance, a rescue car and a public car park near the
+start. It never adds a chicane. `event` is a list of objects placed by hand; with `event_auto` only its chicanes are used. `event_on: false`
+keeps everything in the file without building it. In the app: "Allestimento gara", No / Sì, then Automatico or Manuale.
+
+```json
+"event_on": true, "event_auto": false,
+"event": [{"type": "chicane", "at": [46.068, 11.1397], "style": "bales", "gap": 3.8, "length": 40, "count": 3},
+          {"type": "barrier", "km": 1.2, "style": "fence", "side": "right", "length": 30}]
+```
+
+Every object has a `type` and a place: `at` (`[lat, lon]`, moved to the nearest road, also a side road) or `km` from the start. `side` is
+`left`, `right` or, where it makes sense, `both`; without it, the side where the point is.
+
+| type | options (default) |
+|---|---|
+| `chicane` | `style` `bales` or `barrier` (`bales`), `gap` 3.2-6 m (3.8), `length` 24-120 m (40), `count` 3 or 4 obstacles (3); `side` = the first obstacle |
+| `barrier` | `style` `bales`, `concrete`, `tyres`, `fence`, `tape` (`bales`), `length` 4-400 m (30). Only the tape has no collision |
+| `spectators` | `count` 3-60 people (14), `length` 4-60 m (14) |
+| `marshal` | a post with two marshals, flag, radio, extinguisher |
+| `ambulance` | `style` `both`, `ambulance`, `rescue` (`both`) |
+| `parking` | `cars` 6-80 places (24) on a flat field beside the road |
+
+Nothing solid stands on the asphalt except a chicane, and the AI line is bent through its gaps. A chicane on a tight bend, a junction, a
+bridge or less than 100 m from the start or the finish is moved up to 80 m along the road, or left out: the log says so. Spectators are never
+put on the outside of a bend.
+
+`"people": false` and `"car_parks": false` turn off the people of the villages and the parked cars.
+
+Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres), and an optional `start` ([lat, lon], moved to the nearest straight place of the main road), builds every drivable road of the
 square with terrain, houses and trees; the car starts at the centre, there is no start or finish, and an invisible wall closes the
 edge (example `stages/maser_zona.json`). `tappe`, a list of `[lat, lon]` points inside the square, adds a suggested tour with arrows. The easiest way is the app: choose "Zona open world" and click the centre.
 
@@ -84,7 +120,9 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `tools/stage_data.py` | downloads OSM, TINITALY, horizon DEM, Sentinel-2, canopy heights |
 | `tools/build_track.py` | builds the track (kn5 + data + ai + ui) |
 | `tools/street.py` | signs, traffic lights, lamps, pylons (shapes and texture) |
-| `tools/make_tree_atlas.py` | rebuilds `assets/tree_atlas.*` from the Poly Haven models (only to change the trees) |
+| `tools/race.py`, `tools/life.py`, `tools/props.py` | race equipment; people and car parks of the villages; their pictures and shapes, all drawn by code |
+| `tools/make_tree_atlas.py` | grows the trees, shrubs and vines in 3D and draws `assets/tree_atlas.*` and `assets/vine_row.webp` (only to change them) |
+| `tools/road_tex.py` | pictures of asphalt, repairs, paint, verges, ground and tufts of grass |
 | `tools/road_profile.py` | adaptive road width and line layout |
 | `tools/road_network.py` | joins the OSM roads into a network, solves their heights together, cuts and welds the junctions |
 | `tools/check_roads.py`, `tools/rays.py` | drives every road of the finished model with rays: interruptions, steps, sharp crests |
@@ -93,7 +131,10 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `tools/validate_ai.py` | replays AC's AI-spline rays: if a point is not over asphalt the AI line is dropped (avoids the AC crash) |
 | `tools/check_stage.py` | quality report and profile chart |
 | `site/build.py`, `site/texts.py`, `site/shots.py` | project page in five languages (`docs/`): `python site/build.py --shots`; pictures and cameras are listed in `site/pictures.json` |
+| `tools/lighten.py` | last step of a build: joins small neighbouring pieces and limits how far things are drawn |
 | `tools/kn5.py`, `tools/kn5edit.py`, `tools/dds.py` | kn5 writer/reader, lossless kn5 editor, DXT5 DDS encoder |
+
+**Import and search**: "Importa GeoJSON" takes a `.geojson` file (degrees, WGS84): a line becomes the route, points become the stops in their order, an area becomes an open world zone. The search box finds places and also junctions, written as two streets: `Via Garibaldi / Via Roma, Feltre`.
 
 ## Privacy and security
 
@@ -110,12 +151,11 @@ check the installer are in [Privacy, security and terms](https://andreadebortoli
 - Canopy height maps v2 (DINOv3), Meta and World Resources Institute, CC BY 4.0 ([registry](https://registry.opendata.aws/dataforgood-fb-forestsv2/))
 - AI line format and CSP config ideas: [OpenLaps](https://github.com/theopenlaps/openlaps) (MIT); AC/CSP behaviour notes:
   [AssettoMapper](https://github.com/draulpozas/assettomapper)
-- Trees: pictures of 3D-scanned models by [Poly Haven](https://polyhaven.com), CC0; the crowns of the broadleaved trees are put together
-  from their leaves by `tools/make_tree_atlas.py`
+- Trees, shrubs and vines: grown in 3D and drawn by this project's `tools/make_tree_atlas.py` (nothing downloaded)
 - App map: Leaflet (BSD 2-Clause); satellite view Sentinel-2 cloudless (above); OpenTopoMap (CC-BY-SA,
   data OpenStreetMap and SRTM); search and routes by Nominatim and OSRM on OpenStreetMap data; preview heights by Open Topo Data from EU-DEM
   (© European Union, Copernicus Land Monitoring Service, European Environment Agency)
-- Ground textures: ambientCG (CC0). Font: Archivo, The Archivo Project Authors (SIL Open Font License 1.1, `docs/fonts/OFL.txt`)
+- Ground, plaster, stone and concrete textures: ambientCG (CC0). Font: Archivo, The Archivo Project Authors (SIL Open Font License 1.1, `docs/fonts/OFL.txt`)
 - Libraries: NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD or similar), Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle
   (MIT or similar), Requests (Apache 2.0)
 - OpenStreetMap data is read through [Overpass](https://overpass-api.de); full licence texts of the libraries: `THIRD_PARTY_LICENSES.txt` in the installed program

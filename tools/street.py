@@ -67,8 +67,11 @@ for _i, _n in enumerate(list(COL) + ['stop', 'give', 'back8', 'back3', 'back0', 
 def texture():
     """RGBA atlas: alpha = shape of the sign"""
     A = Image.new('RGBA', (N * PX, N * PX), (128, 131, 133, 0)); F = _faces()
+    rn = np.random.default_rng(12)
     for n, (cx, cy) in CELLS.items():
         c = Image.new('RGBA', (PX, PX), (COL[n] + (255,)) if n in COL else (128, 131, 133, 0))
+        if n in COL:          # weathered: blotches and runs
+            w = np.asarray(Image.fromarray(rn.random((16, 16)).astype(np.float32)).resize((PX, PX), Image.BICUBIC)) - 0.5 + 0.6 * (np.asarray(Image.fromarray(rn.random((4, 40)).astype(np.float32)).resize((PX, PX), Image.BICUBIC)) - 0.5); c = Image.fromarray(np.dstack([np.clip(np.array(COL[n]) * (1 + 0.16 * w)[..., None], 0, 255), np.full((PX, PX), 255)]).astype(np.uint8), 'RGBA')
         if n in F: F[n](ImageDraw.Draw(c))
         A.paste(c, (cx * PX, cy * PX))
     return np.asarray(A)
@@ -143,10 +146,12 @@ def traffic_light(g, amber, p, f, arm=None):
             g.box(q + UP * 0.115 + f * 0.07, f, (0.23, 0.015, 0.15), 'dark')
 
 
-def street_lamp(g, p, to_road, h=8.0):
-    p, d = np.asarray(p, float), np.asarray(to_road, float); arm = 1.3 if h > 6 else 0.35
-    g.tube(p - UP * 0.4, p + UP * h, 0.08, 0.045, 'zinc', 8); g.tube(p + UP * h, p + UP * (h + 0.18) + d * arm, 0.04, 0.03, 'zinc')
-    c = p + UP * (h + 0.2) + d * (arm + 0.25); g.box(c, d, (0.28, 0.1, 0.7), 'pole'); g.box(c - UP * 0.06, d, (0.2, 0.03, 0.5), 'lamp')
+def street_lamp(g, p, to_road, h=8.0, glow=None):
+    """tapered galvanised pole with a wider foot and its door, bent arm, flat LED head; glow = geometry of the lit glass"""
+    p, d = np.asarray(p, float), np.asarray(to_road, float); arm = 1.3 if h > 6 else 0.35; top = p + UP * h
+    g.tube(p - UP * 0.4, p + UP * 1.0, 0.085, 0.082, 'zinc'); g.tube(p + UP * 1.0, top, 0.066, 0.042, 'zinc'); g.quad(p + UP * 0.62 - d * 0.088, np.cross(UP, -d) * 0.04, UP * 0.14, -d, 'pole')
+    a = top + UP * 0.12 + d * arm * 0.25; b = top + UP * 0.18 + d * arm; g.tube(top, a, 0.042, 0.036, 'zinc', 4); g.tube(a, b, 0.036, 0.03, 'zinc', 4)
+    c = b + d * 0.25; g.box(c + UP * 0.03, d, (0.30, 0.07, 0.72), 'pole'); (glow or g).quad(c - UP * 0.012, np.cross(UP, d) * 0.11, d * 0.27, -UP, 'lamp')
 
 
 def delineator(g, p, f):
@@ -159,6 +164,21 @@ def bench(g, p, f):
     g.box(p + UP * 0.45, f, (1.7, 0.06, 0.45), 'wood'); g.box(p + UP * 0.75 - np.asarray(f) * 0.22, f, (1.7, 0.35, 0.05), 'wood')
     r = np.cross(UP, f)
     for s in (-0.65, 0.65): g.box(p + r * s + UP * 0.15, f, (0.07, 0.65, 0.4), 'dark')
+
+
+def level_crossing(g, p, f, over, width):
+    """St Andrew's cross with its two lamps, facing f; width > 0: also a half barrier for a road that wide, raised. over: towards the road"""
+    p, f, o = (np.asarray(v, float) for v in (p, f, over)); c = p + UP * 2.75 + f * 0.07; g.tube(p - UP * 0.4, p + UP * 3.2, 0.045, 0.045, 'zinc')
+    for sg in (1, -1):
+        a = o * math.cos(math.radians(32)) + UP * sg * math.sin(math.radians(32)); b = np.cross(f, a); q = c + f * 0.012 * sg
+        for d, cell in ((f, 'white'), (-f, 'zinc')): g.quad(q, a * 0.60, b * 0.075, d, cell)
+        for e in (1, -1): g.quad(q + a * 0.52 * e + f * 0.004, a * 0.08, b * 0.075, f, 'red')
+    g.box(p + UP * 2.12 + f * 0.05, f, (0.62, 0.30, 0.06), 'black')
+    for s in (-0.16, 0.16): g.disc(p + UP * 2.12 + f * 0.085 + o * s, f, 0.095, 'red_off')
+    if width <= 0: return
+    b = p - f * 0.9; g.box(b + UP * 0.45, f, (0.42, 1.3, 0.42), 'cabinet'); a = UP * math.sin(math.radians(80)) + o * math.cos(math.radians(80)); s = b + UP * 1.0 + f * 0.27; L = min(max(width * 0.55, 2.4), 6.0); n = max(3, int(round(L / 0.6)))
+    for k in range(n): g.tube(s + a * L * k / n, s + a * L * (k + 1) / n, 0.05, 0.05, 'red' if k % 2 else 'white', 5)
+    g.box(s - a * 0.45, f, (0.28, 0.5, 0.14), 'dark')
 
 
 def pylon(g, p, along, h=30.0):

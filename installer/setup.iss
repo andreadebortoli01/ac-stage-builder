@@ -1,6 +1,6 @@
 ; Inno Setup script: per-user install (no admin), the work folder (stages, data, built tracks) lives next to the program
 #define AppName "AC Stage Builder"
-#define AppVersion "1.2.1"
+#define AppVersion "1.3.0"
 [Setup]
 AppId={{6C4F2B0E-5E3A-4C8B-9B57-AC57A6E1B001}
 AppName={#AppName}

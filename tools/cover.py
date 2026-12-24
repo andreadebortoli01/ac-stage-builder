@@ -47,12 +47,21 @@ void main(){ vec3 d = normalize(R * vec3(q * f, -1)); float y = max(d.y, 0.), g 
 
 
 def klass(name):
-    if name in ('road_plain', 'road_apex', 'road_centre', 'road_edge', 'line'): return 1
+    if name in ('road_plain', 'road_old', 'road_repairs', 'road_apex', 'road_centre', 'road_edge', 'line'): return 1
     if name.startswith(('tree', 'vine', 'conifer')): return 2
     if name.startswith(('facade', 'rustic', 'roof', 'plinth')): return 3
     if name.startswith('far'): return 4
     if name.startswith('road'): return 6
     return 5
+
+
+def levels(b, size):
+    """the smaller sizes stored in a DXT5 picture, decoded (nothing for other formats: the driver makes them)"""
+    if b[84:88] != b'DXT5': return
+    w, h = size; o = 128
+    for _ in range(int.from_bytes(b[28:32], 'little') - 1):
+        o += max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * 16; w, h = max(1, w // 2), max(1, h // 2); n = max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * 16; d = bytearray(b[:128]); d[12:20] = h.to_bytes(4, 'little') + w.to_bytes(4, 'little'); d[20:24] = n.to_bytes(4, 'little'); d[28:32] = (1).to_bytes(4, 'little')
+        yield Image.open(io.BytesIO(bytes(d) + b[o:o + n])).convert('RGBA').tobytes()
 
 
 class Scene:
@@ -78,6 +87,7 @@ class Scene:
             vb = c.buffer(np.concatenate([v for v, _ in L]).astype('f4').tobytes()); ib = c.buffer(np.concatenate(I).tobytes()); n = m['tex']['txDiffuse']
             if n not in T:
                 im = Image.open(io.BytesIO(tex[n])).convert('RGBA'); t = T[n] = c.texture(im.size, 4, im.tobytes()); t.build_mipmaps()
+                for l_, b_ in enumerate(levels(tex[n], im.size), 1): t.write(b_, level=l_)          # the smaller sizes as the game has them
                 t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); t.anisotropy = 16.0
             self.V.append((c.vertex_array(self.pr, [(vb, '3f 3f 2f', 'p', 'n', 't')], ib), c.vertex_array(self.dp, [(vb, '3f 12x 2f', 'p', 't')], ib), m, T[n], klass(m['name'])))
         self.shadow = []

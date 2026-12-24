@@ -1,4 +1,4 @@
-"""Photo textures (CC0, ambientCG.com) for ground, asphalt, gravel and rock.
+"""Photo textures (CC0, ambientCG.com) for ground, asphalt, gravel, rock and walls.
 
 Downloaded once into <work>/data/textures/<AssetId>/ (colour + DirectX normal map, 1K) and reused by every build.
 Offline or on any error the builder keeps its procedural textures, so a build never fails because of this.
@@ -17,9 +17,12 @@ ASSETS = {            # slot -> ambientCG asset id (all CC0)
     'ground': 'Ground037',
     'gravel': 'Gravel043',
     'rock': 'Rock030',
+    'plaster': 'Plaster002',
+    'stonewall': 'Bricks096',
+    'concrete': 'Concrete034',
 }
 CACHE = os.path.join(WORK, 'data', 'textures')
-UA = {'User-Agent': 'ACStageBuilder/1.2.1'}
+UA = {'User-Agent': 'ACStageBuilder/1.3.0'}
 _mem = {}
 
 

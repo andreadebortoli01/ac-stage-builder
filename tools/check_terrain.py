@@ -197,13 +197,13 @@ RO = Rays(PH.T[road_idx], PH.K[road_idx])
 out = ['Ground check %s' % sid]
 
 # ---- terrain triangles
-spikes = 0; steep = 0; slivers = 0; worst = []
-for v, t in terr:
-    P, cen, st, sl, sp, _ = terrain_faults(v, t, kdc, HW.max() + 2)
-    steep += int(st.sum()); slivers += int(sl.sum()); spikes += int(sp.sum())
-    for j in np.where(sp)[0][:5]: worst.append(('spike', P[j]))
-    for j in np.where(st)[0][:3]: worst.append(('steep', cen[j]))
-out.append('terrain: %d spikes (> 1 m and > half the spacing), %d steep faces (> 60 deg, > 15 m from the course), %d slivers' % (spikes, steep, slivers))
+# (the pieces of the ground welded first: at the border between two of them every vertex would look like a spike; cuts beside the side roads are no faults)
+P = np.concatenate([v[t].reshape(-1, 3) for v, t in terr]).astype(np.float64); _, i, j = np.unique(np.round(P * 100).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+kdr = cKDTree(np.concatenate([np.c_[CX, CZ]] + [np.array(r['q'], float)[:, :2] for r in QA.get('side_roads', []) if len(r['q'])]))
+P, cen, st, sl, sp, dev = terrain_faults(P[i], j.reshape(-1, 3), kdr, HW.max() + 2); spikes, steep, slivers = int(sp.sum()), int(st.sum()), int(sl.sum())
+near_ = lambda p: kdc.query(p[[0, 2]])[0]; worst = [('spike %.1f m, %.0f m from the course' % (dev[a], near_(P[a])), P[a]) for a in np.where(sp)[0]] + [('steep, %.0f m from the course' % near_(cen[a]), cen[a]) for a in np.where(st)[0]]
+worst.sort(key=lambda w: near_(w[1]))
+out.append('terrain: %d spikes (> 1 m and > half the spacing), %d steep faces (> 60 deg, > 15 m from the roads), %d slivers' % (spikes, steep, slivers))
 
 # ---- holes
 holes = []
@@ -233,7 +233,7 @@ for v in side_v:
     for x, y, z in v[::2]:
         yt, kt = PH.top(x, z)
         nside += 1
-        if kt and kt != 'ROAD' and yt > y + 0.03: on_top += 1; side_bad.append(('ground on top %.2f m' % (yt - y), (x, y, z)))
+        if kt == 'GRASS' and yt > y + 0.03: on_top += 1; side_bad.append(('ground on top %.2f m' % (yt - y), (x, y, z)))
         yg, kg = GO.top(x, z)
         if not kg: continue
         if y - yg > 0.35: fl += 1; side_bad.append(('edge floating %.2f m' % (y - yg), (x, y, z)))

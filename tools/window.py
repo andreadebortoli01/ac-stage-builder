@@ -49,7 +49,7 @@ def agent():
     from webview.platforms import winforms          # noqa (loads the WebView2 assembly)
     from Microsoft.Web.WebView2.Core import CoreWebView2Environment
     v = str(CoreWebView2Environment.GetAvailableBrowserVersionString()).split('.')[0]
-    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36 Edg/%s.0.0.0 ACStageBuilder/1.2.1' % (v, v)
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36 Edg/%s.0.0.0 ACStageBuilder/1.3.0' % (v, v)
 
 
 def show(url, storage, busy=lambda: False, stop=lambda: None):
