@@ -54,7 +54,7 @@ the first time ("More info", then "Run anyway").
 
 ```
 pip install -r requirements.txt
-"Creatore PS.bat"                        # local map app at http://127.0.0.1:8765
+"Creatore PS.bat"                        # the map app, in its own window (ACSB_BROWSER=1: in the browser)
 ```
 
 or from the command line: `python tools/make_stage.py stages/<id>.json`.
@@ -80,7 +80,7 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 
 | file | purpose |
 |---|---|
-| `tools/stage_gui.py` | local web app: map, route and elevation preview, progress and stop |
+| `tools/stage_gui.py`, `tools/window.py` | the app: map, route and elevation preview, progress and stop, in its own window |
 | `tools/stage_data.py` | downloads OSM, TINITALY, horizon DEM, Sentinel-2, canopy heights |
 | `tools/build_track.py` | builds the track (kn5 + data + ai + ui) |
 | `tools/street.py` | signs, traffic lights, lamps, pylons (shapes and texture) |
