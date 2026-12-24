@@ -512,22 +512,30 @@ def clip(P, UV, I, e):
     return np.array(P), np.array(UV), np.concatenate(keep).ravel()
 
 
-def body(P, I, sl, st):
-    """rows [j0, j1) of a cut strip that belong to its main piece. A road that starts at the middle of the one it joins can come out
-    on the far side of it with a corner: such a crumb (< 4 m2, < 3 m long) at the very end of a road is left out"""
-    I = I.reshape(-1, 3); _, w = np.unique(np.round(P[:, [0, 2]], 3), axis=0, return_inverse=True); T = w.ravel()[I]; m = int(T.max()) + 1; s = st['sl']; j0, j1 = 0, len(s)
+def no_crumbs(st, P, I, UV):
+    """A road starts at the middle of the one it joins, and with a sharp angle a corner of it can come out on the far side: such a
+    crumb (< 4 m2, < 3 m long, at the very end of a road) is left out. -> the corrected strip, or None if there is nothing to do"""
+    I = I.reshape(-1, 3); _, w = np.unique(np.round(P[:, [0, 2]], 3), axis=0, return_inverse=True); T = w.ravel()[I]; m = int(T.max()) + 1; s = st['sl']; n = len(s); sl = UV[:, 1] * 12
     c = connected_components(coo_matrix((np.ones(2 * len(T)), (np.r_[T[:, 0], T[:, 1]], np.r_[T[:, 1], T[:, 2]])), (m, m)), directed=False)[1][T[:, 0]]
     a, b = P[I[:, 1]] - P[I[:, 0]], P[I[:, 2]] - P[I[:, 0]]; area = np.bincount(c, np.abs(a[:, 0] * b[:, 2] - a[:, 2] * b[:, 0]) / 2); big = int(area.argmax())
-    if area[big] < 8: return j0, j1
-    r = {int(k): (sl[I[c == k]].min(), sl[I[c == k]].max()) for k in np.unique(c)}; lo, hi = r.pop(big); crumb = lambda L: L and all(area[k] < 4 and r[k][1] - r[k][0] < 3 for k in L)
-    if st['ends'][0] and crumb([k for k in r if sum(r[k]) / 2 < lo]): j0 = max(int(np.searchsorted(s, lo, 'right')) - 1, 0)
-    if st['ends'][1] and crumb([k for k in r if sum(r[k]) / 2 > hi]): j1 = min(int(np.searchsorted(s, hi, 'left')) + 1, len(s))
-    return (j0, j1) if j1 - j0 > 1 else (0, len(s))
-
-
-def rows(st, a, b):
-    """the same strip, only its cross-sections a..b"""
-    return dict({k: (v[:, a:b] if k in ('y5', 'e5') else v[a:b]) if isinstance(v, np.ndarray) else v for k, v in st.items()}, cut=True)
+    if area[big] < 8 or len(area) < 2: return None
+    r = {int(k): (sl[I[c == k]].min(), sl[I[c == k]].max()) for k in np.unique(c)}; lo, hi = r.pop(big); crumb = lambda k: area[k] < 4 and r[k][1] - r[k][0] < 3; mid = lambda k: sum(r[k]) / 2; j0, j1 = 0, n
+    F = [k for k in r if mid(k) < lo] if st['ends'][0] else []; L = [k for k in r if mid(k) > hi] if st['ends'][1] else []       # before and after the main piece: the strip gets shorter
+    if F and all(map(crumb, F)): j0 = max(int(np.searchsorted(s, lo, 'right')) - 1, 0)
+    if L and all(map(crumb, L)): j1 = min(int(np.searchsorted(s, hi, 'left')) + 1, n)
+    if j1 - j0 < 2: j0, j1 = 0, n
+    st = dict({k: (v[:, j0:j1] if k in ('y5', 'e5') else v[j0:j1]).copy() if isinstance(v, np.ndarray) else v for k, v in st.items()}); s, done = st['sl'], j1 - j0 < n
+    for k in r:                         # beside the main piece: that half gets narrower, so that its edge stays inside the other road
+        if not crumb(k) or not ((st['ends'][0] and r[k][0] < s[0] + 2) or (st['ends'][1] and r[k][1] > s[-1] - 2)): continue
+        u = UV[I[c == k], 0]; e, m_, wd, yy = (0, 1, 'wl', 'yl') if u.max() < 0.5 else (4, 3, 'wr', 'yr')
+        if e == 4 and u.min() <= 0.5: continue
+        for j in np.where((s > r[k][0] - 2.1) & (s < r[k][1] + 2.1))[0]:
+            v = st['e5'][[2, m_, e], j]
+            if v[0] > -0.3 or v[2] <= -0.1: continue
+            t = 0.5 * (-0.1 - v[0]) / (v[1] - v[0]) if v[1] > -0.1 else 0.5 + 0.5 * (-0.1 - v[1]) / (v[2] - v[1]); f = [0, .5, 1]
+            for q in ('y5', 'e5'): x = st[q][[2, m_, e], j].copy(); st[q][m_, j], st[q][e, j] = np.interp(t / 2, f, x), np.interp(t, f, x)
+            st[wd][j] *= t; st[yy][j] = st['y5'][e, j]; st['bent'][j] = True; done = True
+    return dict(st, tidy=True) if done else None
 
 
 def weld(strips, fixed=None):

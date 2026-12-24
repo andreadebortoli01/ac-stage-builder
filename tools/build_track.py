@@ -3350,9 +3350,9 @@ def plan_side_roads():
         P, UV, I = P5[od].reshape(-1, 3), np.c_[np.repeat(u5[od], n), np.tile(st['sl'] / 12, 5)], np.array(I); e5 = st['e5'][od].ravel()
         if (e5 < 0).any(): P, UV, I = road_network.clip(P, UV, I, e5)
         if not len(I): continue
-        if len(P) > 5 * n and not st.get('cut'):          # the first metres may come out on the far side of the road it joins: the strip starts later
-            j0, j1 = road_network.body(P, I, UV[:, 1] * 12, st)
-            if j1 - j0 < n: crumbs += 1; todo.append(road_network.rows(st, j0, j1)); continue
+        if len(P) > 5 * n and not st.get('tidy'):
+            new = road_network.no_crumbs(st, P, I, UV)
+            if new: crumbs += 1; todo.append(new); continue
         st.update(P=P, I=orient_up(P, I), UV=UV)
         SIDE_STRIPS.append(st)
     tri_ = np.concatenate([nd.mesh.pos[nd.mesh.idx.reshape(-1, 3)].astype(float) for nd in NODES_OUT if nd.name.startswith('1ROAD_')])
