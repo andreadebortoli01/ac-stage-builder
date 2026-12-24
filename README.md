@@ -7,13 +7,14 @@
 Builds **Assetto Corsa** tracks from real Italian roads: pick the place on a map, the tool downloads the data, builds the track and
 installs it into AC. Two kinds of track:
 
-- **Special stage** (start and finish): the way to follow is marked with yellow arrows before the junctions and in yellow on the
+- **Special stage** (start, finish and the stops in between): the way to follow is marked with yellow arrows before the junctions and in yellow on the
   mini map; the streets around it are built too (up to about 450 m) and can be driven
-- **Open world** (one point and a size, 2 to 4 km): every drivable road of the square, no start, no finish, go where you like
+- **Open world** (one point and a size, 2 to 4 km): every drivable road of the square, no finish line, go where you like; with a few
+  stops it also gets a suggested tour, marked with the same arrows
 
 Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 
-<p align="center"><img src="docs/img/povo.jpg" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo.jpg" width="49%" alt="Demo - Cevo"></p>
+<p align="center"><img src="docs/img/povo_1.webp" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo_1.webp" width="49%" alt="Demo - Cevo"></p>
 
 <p align="center"><sub>Stages built by the tool, drawn by its own renderer (<code>tools/cover.py</code>), not screenshots of the game.</sub></p>
 
@@ -24,12 +25,12 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/
   no width it is an estimate, not a measurement
 - Painted lines following the width (DPR 495/1992): solid in bends, dashed on straights, broken at junctions, none on narrow lanes
 - One continuous height for the whole road network: OSM ways are joined into roads at their shared nodes, all their heights are
-  solved together, and every cross-section is cut exactly at the edge of the road it joins: no steps, no gaps. After each build
-  `check_roads.py` drives every road on the finished model and lists whatever is left
+  solved together, and every cross-section is cut exactly at the edge of the road it joins. After each build `check_roads.py` drives
+  every road on the finished model and lists the gaps and steps that are left
 - Mountains all over Italy: 36 km of real relief (Copernicus 30 m) with the Sentinel-2 photo at 10 m; in the first 2-3 km the photo
   is sharpened with a 1 m map of tree heights: edges of the woods, clearings and single crowns are where they really are
 - Elevation from the TINITALY 10 m DTM (INGV): robust profile with a grade limit and crest/dip checks
-- Bridges (deck, parapets, piers), side roads that enter the mountain at a tunnel mouth, sloping roundabouts with islands, blended
+- Bridges (deck, parapets, piers) with 5 m of room over the road below, side roads that enter the mountain at a tunnel mouth, sloping roundabouts with islands, blended
   junctions
 - Terrain, forests (OSM + Sentinel-2), contour-following vineyards, rock on cuttings, OSM buildings
 - Trees where they really stand and as tall as they really are (Meta / WRI canopy heights); species (chestnut, oak, beech, ash, birch,
@@ -68,7 +69,7 @@ the mapped ones), `"off"`, or your own list of `[side, from km, to km]`, e.g. `[
 
 Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres) builds every drivable road of the
 square with terrain, houses and trees; the car starts at the centre, there is no start or finish, and an invisible wall closes the
-edge (example `stages/maser_zona.json`). The easiest way is the map page: choose "Zona open world" and click the centre.
+edge (example `stages/maser_zona.json`). `tappe`, a list of `[lat, lon]` points inside the square, adds a suggested tour with arrows. The easiest way is the map page: choose "Zona open world" and click the centre.
 
 Ice circuits: a config with `"type": "ice"`, a `center` on a flat area (e.g. a frozen lake), `axis_deg` and `plaza`
 (length, width in metres) builds a closed drift loop on cleared ice between snowbanks, with snowy terrain, conifers,
@@ -91,6 +92,7 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `tools/cover.py` | cover picture (`--shots N` also saves N plain photos of the stage) |
 | `tools/validate_ai.py` | replays AC's AI-spline rays: if a point is not over asphalt the AI line is dropped (avoids the AC crash) |
 | `tools/check_stage.py` | quality report and profile chart |
+| `site/build.py`, `site/texts.py` | project page in five languages (`docs/`), from finished builds |
 | `tools/kn5.py`, `tools/kn5edit.py`, `tools/dds.py` | kn5 writer/reader, lossless kn5 editor, DXT5 DDS encoder |
 
 ## Data and licences

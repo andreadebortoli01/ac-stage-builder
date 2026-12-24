@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="@lang@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AC Stage Builder</title>
+<meta name="description" content="@desc@">
+<link rel="canonical" href="@url@">
+@alternates@
+<meta property="og:title" content="AC Stage Builder"><meta property="og:description" content="@desc@"><meta property="og:image" content="https://andreadebortoli01.github.io/ac-stage-builder/social-preview.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="@root@favicon.png">
+<link rel="preload" href="@root@fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+@redirect@
+<style>
+@font-face{font-family:Archivo;src:url(@root@fonts/archivo.woff2) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+:root{--ink:#15181b;--mut:#555d64;--bg:#fff;--soft:#eef1f2;--line:#cfd5d8;--yel:#ffd21e;--red:#d8262b;--gap:clamp(20px,4.5vw,72px);--edge:max(var(--gap),calc((100vw - 1360px)/2 + var(--gap)))}
+*{box-sizing:border-box} html{scroll-behavior:smooth;-webkit-text-size-adjust:100%} body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.55 Archivo,'Segoe UI',Arial,sans-serif}
+img,svg{display:block;max-width:100%} img{height:auto} a{color:inherit;text-underline-offset:3px} :focus-visible{outline:3px solid var(--ink);outline-offset:3px;box-shadow:0 0 0 3px var(--yel)}
+h1,h2,h3{margin:0;font-stretch:112%;font-weight:800;letter-spacing:-.022em;line-height:1.04;text-wrap:balance} h2{font-size:clamp(1.9rem,3.6vw,3.25rem)} p{margin:0;text-wrap:pretty}
+.in{max-width:1360px;margin:auto;padding:0 var(--gap)} section{padding:clamp(60px,7.6vw,112px) 0} .lead{max-width:62ch;margin-top:18px;font-size:1.08rem;color:var(--mut)}
+.btn{display:inline-flex;align-items:center;min-height:54px;padding:6px 26px;border-radius:4px;background:var(--yel);color:var(--ink);font-weight:700;font-stretch:104%;text-decoration:none} .btn:hover{background:#ffdf5c}
+/* top */
+.hero{position:relative;min-height:min(100svh,980px);display:flex;flex-direction:column;color:#fff;overflow:hidden;background:#3b4a3a} .hero>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 30%}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0b0e10b3 0,#0b0e1000 22%),linear-gradient(68deg,#0b0e10e0 6%,#0b0e1070 40%,#0b0e1000 66%)} .hero>*:not(img){z-index:1}
+.top{position:relative;display:flex;align-items:center;gap:8px 26px;flex-wrap:wrap;padding:20px var(--edge)} .top>b{display:flex;align-items:center;gap:11px;margin-right:auto;font-stretch:108%;font-weight:800;font-size:1.06rem} .top>b img{width:34px;height:34px}
+.top nav{display:flex;flex-wrap:wrap;gap:4px 22px} .top nav a{padding:6px 0;text-decoration:none;font-weight:600;font-size:.96rem} .top nav a:hover{text-decoration:underline}
+.lang{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:30px} .lang b{color:var(--ink);margin-right:8px} .lang a{padding:8px 15px;border:1px solid #c3cbce;border-radius:4px;color:var(--ink);font-weight:600;text-decoration:none} .lang a:hover{border-color:var(--ink)} .lang a[aria-current]{background:var(--ink);border-color:var(--ink);color:#fff}
+.say{position:relative;margin:auto 0 0;padding:60px var(--gap) 30px var(--edge);max-width:calc(var(--edge) + 870px)} .say h1{font-size:clamp(2.5rem,6.3vw,5.6rem);font-stretch:118%;font-weight:850;line-height:.97} .say p{max-width:35em;margin:22px 0 28px;font-size:clamp(1.06rem,1.4vw,1.26rem)} .say .alt{display:inline-block;padding:14px 22px;font-weight:600}
+.edge{position:relative;height:clamp(96px,17vw,250px)} .edge svg{position:absolute;inset:0;width:100%;height:100%} .edge .a{fill:var(--bg)} .edge .l{fill:none;stroke:var(--yel);stroke-width:5;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.cap{padding:14px var(--edge) 0;font-size:.92rem;color:var(--mut)}
+/* two ways */
+.ways{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,4vw,64px);margin-top:clamp(30px,4vw,54px)} .ways img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:4px} .ways h3{margin:24px 0 10px;font-size:clamp(1.4rem,2.1vw,1.95rem)} .ways p{max-width:56ch}
+/* stages */
+#stages{background:var(--soft)} .tabs{display:none;gap:0;margin-top:44px;border-bottom:3px solid var(--ink)} .js .tabs{display:flex} .tabs button{flex:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border:0;border-radius:4px 4px 0 0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer} .tabs b{display:block;font-weight:750;line-height:1.2} .tabs span span{font-size:.9rem;color:var(--mut)} .tabs svg{width:62px;height:46px;flex:none;overflow:visible} .tabs path{fill:none;stroke:var(--ink);stroke-width:7;stroke-linejoin:round;stroke-linecap:round}
+.tabs button:hover{background:#fff} .tabs [aria-selected=true]{background:var(--ink);color:#fff} .tabs [aria-selected=true] span span{color:#c9d0d4} .tabs [aria-selected=true] path{stroke:var(--yel)}
+.stage{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(300px,1fr);background:#fff;margin-top:40px} .js .stage{margin-top:0} .js .stage[hidden]{display:none}
+.view{display:flex;flex-direction:column} .view>img{width:100%;flex:1;min-height:0;aspect-ratio:16/9;object-fit:cover} .thumbs{display:none} .js .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding-top:4px;background:#fff} .thumbs button{padding:0;border:0;background:none;cursor:pointer;position:relative} .thumbs img{width:100%;aspect-ratio:16/9;object-fit:cover} .thumbs [aria-pressed=true]::after{content:"";position:absolute;inset:0;border:4px solid var(--yel)} .thumbs button:hover img{filter:brightness(1.12)}
+.card{padding:clamp(20px,2.4vw,34px);display:flex;flex-direction:column} .card h3{font-size:clamp(1.4rem,2vw,1.9rem)} .card>p{color:var(--mut)} .card .words{margin-top:12px;color:var(--ink)} .plan{width:100%;height:auto;max-height:235px;margin:16px 0;overflow:visible} .plan path{fill:none;stroke:var(--ink);stroke-width:4;stroke-linejoin:round;stroke-linecap:round} .plan .s{fill:#1f9d55} .plan .f{fill:var(--red)} .plan .here{fill:var(--yel);stroke:var(--ink);stroke-width:3;opacity:0}
+.card dl{display:grid;grid-template-columns:1fr 1fr;margin:auto 0 0;border-top:2px solid var(--ink)} .card dl div{padding:9px 0;border-bottom:1px solid var(--line)} dt{font-size:.88rem;color:var(--mut)} dd{margin:0;font-size:1.36rem;font-weight:750;font-stretch:88%;font-variant-numeric:tabular-nums;line-height:1.2}
+.prof{position:relative;margin-top:16px;touch-action:pan-y} .prof svg{width:100%;height:84px} .prof .a{fill:var(--yel)} .prof .l{fill:none;stroke:var(--ink);stroke-width:2.5;vector-effect:non-scaling-stroke} .prof i{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:0} .prof output{display:block;min-height:1.5em;font-size:.9rem;color:var(--mut);font-variant-numeric:tabular-nums}
+/* open world */
+#world{background:var(--yel);padding-bottom:0} .wgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(30px,5vw,88px);align-items:center} #world .lead{color:var(--ink)} .zmap{margin:0} .zmap svg{width:100%;height:auto} .zmap path{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round} .zmap .m{stroke:#fff} .zmap .m0{stroke:var(--ink)} figcaption{margin-top:12px;font-size:.92rem;color:var(--mut)} #world figcaption{color:var(--ink)}
+.wide{display:block;width:100%;aspect-ratio:21/9;object-fit:cover;margin-top:clamp(40px,6vw,84px)}
+/* roadbook */
+.book{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:clamp(30px,4.5vw,72px);margin-top:clamp(30px,4vw,54px);align-items:start} .book ol{margin:0;padding:0;list-style:none;border:3px solid var(--ink)} .book li{display:grid;grid-template-columns:64px 116px 1fr} .book li+li{border-top:3px solid var(--ink)} .book li>*{padding:16px} .book li>span{display:grid;place-items:center;font-size:1.9rem;font-weight:800;font-stretch:75%;border-right:3px solid var(--ink)} .book li>svg{width:100%;height:100%;min-height:112px;padding:14px;border-right:3px solid var(--ink)} .book h3{font-size:1.16rem;letter-spacing:-.01em;margin-bottom:6px} .book p{font-size:.98rem;line-height:1.5}
+.tl{fill:none;stroke:var(--ink);stroke-width:7} .tt{fill:none;stroke:var(--ink);stroke-width:3} .tf{fill:var(--ink)} .book figure{margin:0;position:sticky;top:24px} .book figure img{width:100%;border:1px solid var(--line);border-radius:4px;box-shadow:0 18px 50px -24px #0006}
+/* real or estimated: solid and broken line, as on the road */
+#real{background:var(--soft)} .two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(30px,5vw,80px);margin-top:clamp(30px,4vw,54px)} .two h3{font-size:1.4rem;margin-bottom:16px} .two ul{margin:0;padding:0 0 0 28px;list-style:none;border-left:7px solid var(--ink)} .two .est{border:0;background:repeating-linear-gradient(180deg,var(--ink) 0 34px,transparent 34px 60px) left/7px 100% no-repeat;padding-left:35px} .two li{padding:0 0 18px} .two li:last-child{padding:0} .two b{display:block} .two li span{color:var(--mut)}
+/* checks */
+.scroll{overflow-x:auto;margin-top:36px} table{width:100%;min-width:760px;border-collapse:collapse;font-variant-numeric:tabular-nums} th,td{padding:13px 14px 13px 0;text-align:left;border-bottom:1px solid var(--line)} thead th{font-size:.9rem;font-weight:600;color:var(--mut)} thead td{border:0} thead tr:first-child th{border:0;padding-bottom:0;color:var(--ink);font-weight:750;font-size:1rem} thead tr:last-child th{border-bottom:3px solid var(--ink)} tbody th{font-weight:750} .z{display:inline-grid;place-items:center;min-width:34px;height:28px;padding:0 9px;border-radius:4px;background:#dff3e5;color:#0d5a2d;font-weight:750}
+/* download */
+@media(max-width:560px){.say .alt{display:table;margin:20px 0 0}}
+#get{background:var(--ink);color:#fff} #get .lead,#get p{color:#d3d9dc} #get .gg{display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(34px,6vw,96px)} #get .btn{margin:30px 0 26px;min-height:64px;padding:8px 34px;font-size:1.16rem} #get h3{font-size:1.4rem;margin-bottom:12px} pre{margin:20px 0 0;padding:20px;border:1px solid #454c52;border-radius:4px;overflow-x:auto;font:15px/1.7 Consolas,'Cascadia Mono',monospace;color:#fff} code{font-family:Consolas,'Cascadia Mono',monospace}
+#get :focus-visible,.hero :focus-visible{outline-color:#fff}
+footer{padding:44px 0 56px;font-size:.92rem;color:var(--mut)} footer p+p{margin-top:10px} footer p{max-width:110ch}
+@media(max-width:1000px){.stage,.wgrid,.book,#get .gg{grid-template-columns:minmax(0,1fr)} .book figure{position:static} .tabs{overflow-x:auto} .tabs button{flex:0 0 210px}}
+@media(max-width:700px){body{font-size:16px} .ways,.two{grid-template-columns:minmax(0,1fr)} .top nav{order:3;width:100%;gap:0 15px} .top nav a{font-size:.86rem} .book li{grid-template-columns:44px 84px 1fr} .book li>*{padding:12px} .book li>svg{min-height:90px;padding:8px} .book li>span{font-size:1.5rem} .wide{aspect-ratio:4/3} .say{padding-top:40px}}
+@media(prefers-reduced-motion:no-preference){.edge .l{stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.9s .2s cubic-bezier(.4,0,.2,1) forwards} @keyframes draw{to{stroke-dashoffset:0}}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero">
+ <img src="@root@img/hero.webp" width="1920" height="1080" alt="" fetchpriority="high">
+ <div class="top"><b><img src="@root@logo.svg" alt="">AC Stage Builder</b>
+  <nav><a href="#stages">@nav0@</a><a href="#world">@nav1@</a><a href="#how">@nav2@</a><a href="#real">@nav3@</a><a href="#get">@nav4@</a></nav></div>
+ <div class="say"><h1>@h1@</h1><p>@hero@</p><a class="btn" href="#get">@get@</a><a class="alt" href="https://github.com/andreadebortoli01/ac-stage-builder">@src@</a></div>
+ <div class="edge" aria-hidden="true">@edge@</div>
+</header>
+<p class="cap">@herocap@</p>
+<main>
+<section><div class="in"><h2>@modes@</h2>
+ <div class="ways">
+  <div><img src="@root@img/arrow.webp" width="1280" height="720" alt="" loading="lazy"><h3>@ps@</h3><p>@psp@</p></div>
+  <div><img src="@root@img/zone_2.webp" width="1280" height="720" alt="" loading="lazy"><h3>@ow@</h3><p>@owp@</p></div>
+ </div></div></section>
+<section id="stages"><div class="in"><h2>@stages@</h2><p class="lead">@stagesp@</p>
+ <div class="tabs" role="tablist" aria-label="@stages@">@tabs@</div>
+@cards@
+</div></section>
+<section id="world"><div class="in wgrid"><figure class="zmap">@zmap@<figcaption>@mapcap@</figcaption></figure><div><h2>@world@</h2><p class="lead">@worldp@</p></div></div>
+ <img class="wide" src="@root@img/zone_1.webp" width="1920" height="1080" alt="" loading="lazy"></section>
+<section id="how"><div class="in"><h2>@how@</h2><div class="book"><ol>@steps@</ol>
+ <figure><img src="@root@img/creator.webp" width="1400" height="900" alt="@guicap@" loading="lazy"><figcaption>@guicap@</figcaption></figure></div></div></section>
+<section id="real"><div class="in"><h2>@real@</h2><p class="lead">@realp@</p>
+ <div class="two"><div><h3>@data@</h3><ul>@dl@</ul></div><div><h3>@est@</h3><ul class="est">@el@</ul></div></div></div></section>
+<section id="checks"><div class="in"><h2>@checks@</h2><p class="lead">@checksp@</p>
+ <div class="scroll"><table><thead><tr><td></td><th colspan="3" scope="colgroup">@th1@</th><th colspan="3" scope="colgroup">@th2@</th></tr>
+ <tr><th scope="col">@th0@</th><th scope="col">@th3@</th><th scope="col">@th4@</th><th scope="col">@th5@</th><th scope="col">@th3@</th><th scope="col">@th4@</th><th scope="col">@th5@</th></tr></thead><tbody>
+@rows@
+ </tbody></table></div></div></section>
+<section id="get"><div class="in gg"><div><h2>@getit@</h2><p class="lead">@getp@</p><a class="btn" href="https://github.com/andreadebortoli01/ac-stage-builder/releases/latest/download/AC-Stage-Builder-Setup.exe">@get@</a><p>@smart@</p></div>
+ <div><h3>@source@</h3><p>@sourcep@</p>
+<pre>git clone https://github.com/andreadebortoli01/ac-stage-builder
+cd ac-stage-builder
+pip install -r requirements.txt
+"Creatore PS.bat"</pre></div></div></section>
+</main>
+<footer><div class="in">
+ <nav class="lang" aria-label="@langlabel@"><b>@langlabel@</b>@langs@</nav>
+ <p>&copy; 2026 Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01">github.com/andreadebortoli01</a></p>
+ <p>@datal@: &copy; OpenStreetMap contributors (ODbL) &middot; TINITALY/01, INGV (CC BY 4.0) &middot; Copernicus DEM GLO-30 &copy; DLR e.V. and Airbus Defence and Space GmbH, provided under Copernicus by the European Union and ESA &middot; Sentinel-2 cloudless &copy; EOX (CC BY-NC-SA 4.0) &middot; Canopy heights: Meta and World Resources Institute (CC BY 4.0) &middot; Trees and ground textures: Poly Haven, ambientCG (CC0) &middot; Archivo (OFL).</p>
+ <p>@nokunos@</p>
+</div></footer>
+<script>
+document.documentElement.classList.add('js');
+const $$=(s,e=document)=>[...e.querySelectorAll(s)], tabs=$$('.tabs button'), st=$$('.stage'), nf=new Intl.NumberFormat('@lang@',{maximumFractionDigits:2,minimumFractionDigits:2});
+function pick(i,focus){ tabs.forEach((t,k)=>{ t.setAttribute('aria-selected',k==i); t.tabIndex=k==i?0:-1; st[k].hidden=k!=i; }); if(focus) tabs[i].focus(); }
+tabs.forEach((t,i)=>{ t.onclick=()=>pick(i); t.onkeydown=e=>{ const d={ArrowRight:1,ArrowLeft:-1}[e.key]; if(d){ e.preventDefault(); pick((i+d+tabs.length)%tabs.length,true); } }; }); pick(0);
+st.forEach(s=>{
+ const big=s.querySelector('.view>img'); $$('.thumbs button',s).forEach(b=>b.onclick=()=>{ big.src=b.dataset.big; $$('.thumbs button',s).forEach(x=>x.setAttribute('aria-pressed',x==b)); });
+ const p=s.querySelector('.prof'), d=JSON.parse(p.dataset.p), bar=p.querySelector('i'), out=p.querySelector('output'), dot=s.querySelector('.here');      // [km, height, x, y] along the stage
+ p.onpointermove=e=>{ const r=p.getBoundingClientRect(), t=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), km=t*d[d.length-1][0], q=d.reduce((a,b)=>Math.abs(b[0]-km)<Math.abs(a[0]-km)?b:a); bar.style.left=t*100+'%'; bar.style.opacity=dot.style.opacity=1; dot.setAttribute('cx',q[2]); dot.setAttribute('cy',q[3]); out.textContent='km '+nf.format(q[0])+' \u00b7 '+q[1]+' m'; };
+ p.onpointerleave=()=>{ bar.style.opacity=dot.style.opacity=0; out.textContent=''; };
+});
+$$('.lang a').forEach(a=>a.addEventListener('click',()=>{ try{ localStorage.lang=a.lang; }catch(e){} }));
+</script>
+</body>
+</html>

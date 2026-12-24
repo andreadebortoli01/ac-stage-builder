@@ -1,6 +1,6 @@
 Builds Assetto Corsa tracks from real Italian roads.
 
-- **Special stage**: pick start and finish. Yellow arrows and the mini map show the way, the streets around it can be driven too.
+- **Special stage**: pick start, finish and any stops in between. Yellow arrows and the mini map show the way, the streets around it can be driven too.
 - **Open world**: pick one point and a size from 2 to 4 km. Every drivable road of the square, go where you like.
 
 **Install**: download the `.exe` below and open it. No administrator rights and no Python needed. The program is not signed with a paid
