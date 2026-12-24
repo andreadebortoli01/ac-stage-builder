@@ -14,9 +14,9 @@ installs it into AC. Two kinds of track:
 
 Project page: https://andreadebortoli01.github.io/ac-stage-builder/
 
-<p align="center"><img src="docs/img/povo_1.webp" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo_1.webp" width="49%" alt="Demo - Cevo"></p>
+<p align="center"><img src="docs/img/povo_3-1280.webp" width="49%" alt="Trento - Povo"> <img src="docs/img/cevo_3-1280.webp" width="49%" alt="Demo - Cevo"></p>
 
-<p align="center"><sub>Stages built by the tool, drawn by its own renderer (<code>tools/cover.py</code>), not screenshots of the game.</sub></p>
+<p align="center"><sub><!-- pictures -->Tracks built by the tool, drawn by its own renderer (<code>tools/cover.py</code>), not screenshots of the game.<!-- /pictures --></sub></p>
 
 ## What it generates
 
@@ -69,7 +69,7 @@ the mapped ones), `"off"`, or your own list of `[side, from km, to km]`, e.g. `[
 
 Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres) builds every drivable road of the
 square with terrain, houses and trees; the car starts at the centre, there is no start or finish, and an invisible wall closes the
-edge (example `stages/maser_zona.json`). `tappe`, a list of `[lat, lon]` points inside the square, adds a suggested tour with arrows. The easiest way is the map page: choose "Zona open world" and click the centre.
+edge (example `stages/maser_zona.json`). `tappe`, a list of `[lat, lon]` points inside the square, adds a suggested tour with arrows. The easiest way is the app: choose "Zona open world" and click the centre.
 
 Ice circuits: a config with `"type": "ice"`, a `center` on a flat area (e.g. a frozen lake), `axis_deg` and `plaza`
 (length, width in metres) builds a closed drift loop on cleared ice between snowbanks, with snowy terrain, conifers,
@@ -92,7 +92,7 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `tools/cover.py` | cover picture (`--shots N` also saves N plain photos of the stage) |
 | `tools/validate_ai.py` | replays AC's AI-spline rays: if a point is not over asphalt the AI line is dropped (avoids the AC crash) |
 | `tools/check_stage.py` | quality report and profile chart |
-| `site/build.py`, `site/texts.py` | project page in five languages (`docs/`), from finished builds |
+| `site/build.py`, `site/texts.py`, `site/shots.py` | project page in five languages (`docs/`): `python site/build.py --shots`; pictures and cameras are listed in `site/pictures.json` |
 | `tools/kn5.py`, `tools/kn5edit.py`, `tools/dds.py` | kn5 writer/reader, lossless kn5 editor, DXT5 DDS encoder |
 
 ## Data and licences
@@ -113,6 +113,7 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 - Libraries: NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD or similar), Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle
   (MIT or similar), Requests (Apache 2.0)
 - OpenStreetMap data is read through [Overpass](https://overpass-api.de); full licence texts of the libraries: `THIRD_PARTY_LICENSES.txt` in the installed program
+- Custom Shaders Patch is optional: the tracks carry a configuration for it, not the patch itself, which is a separate project ([acstuff.club/patch](https://acstuff.club/patch/))
 - No Kunos content is included. With `"kunos_trees": true` in a stage the trees come from your own AC install instead: they must
   not be redistributed, so tracks built that way are for personal use only.
 
