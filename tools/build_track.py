@@ -258,11 +258,18 @@ if not ZONE:
     fin_node = nearest_node(*FINISH)
     S_FINISH = float(s0[len(path) - 1 - path[::-1].index(fin_node)])     # last pass over the finish node
 if ZONE:                      # start in the middle, on a fairly straight stretch with no junction for 30 m behind the car if there is one; finish at the end
-    _sj = np.array([s_ for s_, n in zip(s0, path) if len(G[n]) > 2] + [-1e3]); _cs = np.arange(min(45.0, s0[-1] / 4), max(s0[-1] - 150, s0[-1] / 3), 2.0)
-    _fr = np.array([np.maximum(np.maximum(s_ - 32 - _sj, _sj - s_ - 6), 0).min() > 4 for s_ in _cs]); _mid = float(s0[path.index(Z_MID)])
-    _at = lambda s_: np.c_[np.interp(s_, s0, P0[:, 0]), np.interp(s_, s0, P0[:, 1])]; _u, _v = _at(_cs) - _at(_cs - 32), _at(_cs + 25) - _at(_cs); _st = (_u * _v).sum(1) > 0.8 * np.linalg.norm(_u, axis=1) * np.linalg.norm(_v, axis=1)
+    _at = lambda s_: np.c_[np.interp(s_, s0, P0[:, 0]), np.interp(s_, s0, P0[:, 1])]
+    def _straight(s_, a, b):
+        """cosine of the turn of the road between the a metres before and the b metres after s_"""
+        u, v = _at(s_) - _at(s_ - a), _at(s_ + b) - _at(s_); return (u * v).sum(1) / (np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1) + 1e-9)
+    def _cut(end, sg):
+        """where the main road stops and an ordinary road carries it on: first straight place from the end, never in a bend"""
+        s_ = end + sg * np.arange(10.0, max(12.0, min(70.0, s0[-1] / 5))); c = _straight(s_, 8, 8); return float(s_[np.argmax(c > 0.985) if (c > 0.985).any() else np.argmax(c)])
+    Z_A, Z_B = _cut(0.0, 1), _cut(s0[-1], -1); S_FINISH = Z_B - 18
+    _sj = np.array([s_ for s_, n in zip(s0, path) if len(G[n]) > 2] + [-1e3]); _cs = np.arange(Z_A + 33, max(S_FINISH - 100, Z_A + 36), 2.0)
+    _fr = np.array([np.maximum(np.maximum(s_ - 32 - _sj, _sj - s_ - 6), 0).min() > 4 for s_ in _cs]); _mid = float(s0[path.index(Z_MID)]); _st = _straight(_cs, 32, 25) > 0.8
     _near = np.abs(_cs - _mid) < 300; _fr = _fr & _st if (_fr & _st & _near).any() else _st if (_st & _near).any() else np.ones(len(_cs), bool)
-    S_START = float(_cs[_fr][np.argmin(np.abs(_cs[_fr] - _mid))]); S_FINISH = float(s0[-1] - 30)
+    S_START = float(_cs[_fr][np.argmin(np.abs(_cs[_fr] - _mid))])
 elif CFG.get('start'):
     S_START = float(s0[path.index(nearest_node(*CFG['start']))]) + CFG.get('start_offset', 0)
 else:
@@ -270,7 +277,7 @@ else:
     if S_START < 60: raise SystemExit('route before the finish is only %.0f m: move the first waypoint further back' % S_FINISH)
 STAGE_LEN = S_FINISH - S_START
 S_A, S_B = max(S_START - PRE, 2.0), min(S_FINISH + POST, s0[-1] - 5)
-if ZONE: S_A, S_B = 12.0, float(s0[-1] - 12)          # the whole main road; its last metres are a side road, joined to the others like any end of the course
+if ZONE: S_A, S_B = Z_A, Z_B          # the whole main road; its last metres are a side road, joined to the others like any end of the course
 print('route total %.0f  start %.0f  finish %.0f' % (s0[-1], S_START, S_FINISH))
 
 # resample 1 m, smooth, resample 2 m
@@ -2195,9 +2202,8 @@ def plan_roundabouts():
             tt = s_ * s_ * (3 - 2 * s_)
             part.append((m * tt, tgt - P0, np.clip(1 - np.maximum(sa, 0) / 0.8, 0, 1) * tt))
         for q, (w_, dy, _) in enumerate(part):
-            if ZONE:                 # two arms close together: on the end of an arm only its own height counts (no step where the road joins it)
-                for r_, (_, _, own) in enumerate(part):
-                    if r_ != q: w_ = w_ * (1 - own)
+            for r_, (_, _, own) in enumerate(part):          # two arms close together: on the end of an arm only its own height counts (no step where the road joins it)
+                if r_ != q: w_ = w_ * (1 - own)
             acc += w_ * dy; ms += w_
         hgrid = P0 + acc / np.maximum(ms, 1.0)      # one arm: P0 + m*t*(target-P0); overlapping arms: weighted mean
         rb['pkg'] = dict(x0=xs[0], z0=zs[0], nx=len(xs), nz=len(zs), xs=xs, zs=zs, sdf=sdf.reshape(GX.shape),
@@ -2572,10 +2578,24 @@ ZONE_WALL, ZONE_ROADS = 30.0, 90.0      # open world: the wall is this far outsi
 
 
 def build_spine_ends():
-    """open world: asphalt under the two joints between the main road and the roads that carry it on (elsewhere they are behind the end blocks)"""
+    """open world: asphalt from the last cross-section of the main road to the first ones of the road that carries it on, at both ends
+    (on a stage these joints are behind the end blocks). 1 cm lower, so that it only shows where something is missing"""
+    u = np.linspace(-1, 1, 5)[:, None]
     for k, (i, sg) in enumerate(((0, -1), (NS - 1, 1))):
-        o = np.array([-1.0, -0.5, 0, 0.5, 1.0]) * HW[i]; d_ = np.array([-0.4, 1.2]) * sg; X = CX[i] + LEFT[i, 0] * o + T[i, 0] * d_[:, None]; Z = CZ[i] + LEFT[i, 1] * o + T[i, 1] * d_[:, None]
-        P = np.c_[X.ravel(), (H[i] + _GR[i] * d_[:, None] + road_y(o, HW[i]) - 0.02).ravel(), Z.ravel()]; I = orient_up(P, strip_tris(2, 5)); add_node('1ROAD_JOINT_%d' % k, P, vnormals(P, I), P[:, [0, 2]] / 5, I, 'road_apex')
+        E, f = np.array([CX[i], CZ[i]]), T[i] * sg; o = u[:, 0] * HW[i]; best = None
+        def row(d_): X = E + LEFT[i] * o[:, None] + f * d_; return np.c_[X[:, 0], H[i] + sg * _GR[i] * d_ + road_y(o, HW[i]), X[:, 1]]
+        for st in SIDE_STRIPS:
+            al = (st['q'] - E) @ f; m = np.where((al > 0.6) & (np.linalg.norm(st['q'] - E, axis=1) < 7))[0]
+            if len(m) and (best is None or al[m].min() < best[0]): best = (al[m].min(), st, m[np.argsort(al[m])][:2])
+        rows = [row(-0.3), row(0.0)]
+        if best is None: rows.append(row(1.2))
+        else:
+            st = best[1]
+            for j in best[2]:
+                l, r = st['q'][j] + st['lf'][j] * st['wl'][j], st['q'][j] - st['lf'][j] * st['wr'][j]; yl, yr = st['yl'][j], st['yr'][j]
+                if (l - r) @ LEFT[i] < 0: l, r, yl, yr = r, l, yr, yl
+                v = (u + 1) / 2; X = r + (l - r) * v; rows.append(np.c_[X[:, 0], yr + (yl - yr) * v[:, 0], X[:, 1]])
+        P = np.concatenate(rows) - [0, 0.01, 0]; I = orient_up(P, strip_tris(len(rows), 5)); add_node('1ROAD_JOINT_%d' % k, P, vnormals(P, I), P[:, [0, 2]] / 5, I, 'road_apex')
 
 
 def build_zone_blocks():
