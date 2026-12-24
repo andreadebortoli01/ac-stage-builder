@@ -20,8 +20,8 @@ ZONE_KM = (2, 3, 4)          # sides (km) offered for an open-world zone: add a 
 
 HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Creatore PS</title><link rel="icon" href="/logo.svg">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
  /* same look as the project page (site/template.html): ink on white, road-sign yellow, Archivo */
  @font-face{font-family:Archivo;src:url(/archivo.woff2) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
@@ -439,7 +439,13 @@ class H(BaseHTTPRequestHandler):
         b = body.encode('utf8') if isinstance(body, str) else body
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 
+    def mine(self):
+        """only the page of the program may ask: not another site open in the browser, nor a name that points to this computer"""
+        here = ('127.0.0.1:%d' % PORT, 'localhost:%d' % PORT); o = self.headers.get('Origin')
+        return self.headers.get('Host') in here and (o is None or o in ['http://' + h for h in here]) and self.headers.get('Sec-Fetch-Site', 'same-origin') in ('same-origin', 'none')
+
     def do_GET(self):
+        if self.path.startswith('/api/') and not self.mine(): return self.send(403, '{}')
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path == '/':
             return self.send(200, HTML.replace('__ZONE_KM__', json.dumps(ZONE_KM)), 'text/html; charset=utf-8')
@@ -520,7 +526,7 @@ class H(BaseHTTPRequestHandler):
             fp = os.path.join(ROOT, 'build', 'tracks', re.sub(r'[^\w\-]', '', q['id'][0]), 'ui', 'preview.png')
             return self.send(200, open(fp, 'rb').read(), 'image/png') if os.path.exists(fp) else self.send(404, '{}')
         if u.path == '/api/log':
-            jid = q['id'][0]; j = JOBS.get(jid, {})
+            jid = re.sub(r'[^\w\-]', '', q['id'][0]); j = JOBS.get(jid, {})
             lp = os.path.join(LOGS, jid + '.txt')
             try: log = open(lp, encoding='utf8', errors='replace').read()
             except Exception: log = ''
@@ -533,6 +539,7 @@ class H(BaseHTTPRequestHandler):
         self.send(404, '{}')
 
     def do_POST(self):
+        if not self.mine(): return self.send(403, '{}')
         if self.path == '/api/config':
             d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             r_ = os.path.normpath((d.get('ac_root') or '').strip().strip('"'))
