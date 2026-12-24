@@ -95,6 +95,11 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `site/build.py`, `site/texts.py`, `site/shots.py` | project page in five languages (`docs/`): `python site/build.py --shots`; pictures and cameras are listed in `site/pictures.json` |
 | `tools/kn5.py`, `tools/kn5edit.py`, `tools/dds.py` | kn5 writer/reader, lossless kn5 editor, DXT5 DDS encoder |
 
+## Privacy and security
+
+No accounts, no analytics. The program asks map services for the data of the area you choose: which ones, what stays on the computer and how to
+check the installer are in [Privacy, security and terms](https://andreadebortoli01.github.io/ac-stage-builder/privacy.html). To report a security problem: [SECURITY.md](SECURITY.md).
+
 ## Data and licences
 
 - OpenStreetMap © OpenStreetMap contributors, ODbL

@@ -11,17 +11,18 @@ A picture is   {"camera": [...]}                                               t
 A file wins over the camera. "origin" is what the caption says, and it is kept in numbers.json next to the picture it belongs to: if a file is not
 there the old picture stays, with its own caption. "compare" lays the data of the program over its picture, seen by "camera": a screenshot
 of the game must be taken from that very camera (see --cameras) and say "matched": true."""
-import sys, os, re, json, html
+import sys, os, re, json, html, base64, hashlib
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from texts import LANGS, T
+import legal
 
 REPO = os.path.dirname(HERE); DOCS = os.path.join(REPO, 'docs'); IMG = os.path.join(DOCS, 'img'); URL = 'https://andreadebortoli01.github.io/ac-stage-builder/'; GIT = 'https://github.com/andreadebortoli01/ac-stage-builder'; CSP = 'https://acstuff.club/patch/'
 TRACKS = os.path.join(os.environ.get('ACSB_HOME') or REPO, 'build', 'tracks'); C = json.load(open(os.path.join(HERE, 'pictures.json'), encoding='utf8')); NUM = os.path.join(HERE, 'numbers.json')
 N = json.load(open(NUM, encoding='utf8')) if os.path.exists(NUM) else dict(stages={}, zone={}, pictures={}); esc = html.escape
 FOLDER = os.path.join(HERE, sys.argv[sys.argv.index('--folder') + 1] if '--folder' in sys.argv else C.get('folder', 'shots')); trk = lambda s: os.path.join(TRACKS, s); built = lambda s: os.path.exists(trk(s) + '_centerline.npz')
-for l in LANGS: assert T[l].keys() == T['en'].keys(), l
+for l in LANGS: assert T[l].keys() == T['en'].keys() and l in legal.L, l
 def tie(v): return re.sub(r'(\d) (?=(km|m|cm)\b)', '\\1\u00a0', v) if isinstance(v, str) else {k: tie(q) for k, q in v.items()} if isinstance(v, dict) else tuple(map(tie, v))          # no line break between a number and its unit
 T = tie(T)
 SIZES = dict(photo=(1280, 800, 320), wide=(1920, 1200)); kept = []; used = {'creator': (1400, 800)}
@@ -113,6 +114,26 @@ im.save(os.path.join(DOCS, 'social-preview.jpg'), quality=88)
 
 # ---- pages
 tpl = open(os.path.join(HERE, 'template.html'), encoding='utf8').read(); order = ['en'] + [l for l in LANGS if l != 'en']; addr = lambda l: URL + ('' if l == 'en' else l + '/')
+
+
+def policy(p):
+    """what the page may load, for the browser to enforce: only this site, and only the scripts written in the page itself"""
+    own = ' '.join("'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in re.findall(r'<script>(.*?)</script>', p, re.S))
+    return '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src %s; style-src \'unsafe-inline\'; img-src \'self\' data:; font-src \'self\'; base-uri \'none\'; form-action \'none\'">' % own
+
+
+def privacy(page, lang):
+    """the page of site/legal.py: head, bar and footer are those of the main page"""
+    q = legal.L[lang]; home = './?lang=en' if lang == 'en' else './'; root = '' if lang == 'en' else '../'
+    p = re.sub(r'<main>.*</main>', lambda m: '\0', page, flags=re.S); p = re.sub(r'\n<script>try\{.*?</script>', '', p)
+    p = re.sub(r'<script>\ndocument.*?</script>', lambda m: "<script>\nconst la=document.querySelector('.lang'); document.addEventListener('click',e=>{ if(!la.contains(e.target)) la.open=false; }); la.addEventListener('keydown',e=>{ if(e.key=='Escape'){ la.open=false; la.firstElementChild.focus(); } });\ndocument.querySelectorAll('.lang a,.langs a').forEach(a=>a.addEventListener('click',()=>{ try{ localStorage.lang=a.lang; }catch(e){} }));\n</script>", p, flags=re.S)
+    p = re.sub(r'href="#(top|map|world|how|get)"', lambda m: 'href="%s#%s"' % (home, m[1]), p); p = re.sub(r'<a href="#stages">', '<a href="%s#stages">' % home, p)          # the skip link stays on this page
+    for l in LANGS: p = p.replace('href="%s" lang="%s"' % (root + ('?lang=en' if l == 'en' else l + '/'), l), 'href="%s" lang="%s"' % (root + ('' if l == 'en' else l + '/') + 'privacy.html', l)).replace('hreflang="%s" href="%s"' % (l, addr(l)), 'hreflang="%s" href="%sprivacy.html"' % (l, addr(l)))
+    p = p.replace('hreflang="x-default" href="%s"' % URL, 'hreflang="x-default" href="%sprivacy.html"' % URL).replace('rel="canonical" href="%s"' % addr(lang), 'rel="canonical" href="%sprivacy.html"' % addr(lang)).replace('property="og:url" content="%s"' % addr(lang), 'property="og:url" content="%sprivacy.html"' % addr(lang))
+    p = p.replace('<title>AC Stage Builder', '<title>%s - AC Stage Builder' % esc(q['title'])).replace(esc(T[lang]['desc']), esc(q['lead'])).replace('property="og:title" content="AC', 'property="og:title" content="%s - AC' % esc(q['title']))
+    return p.replace('\0', legal.body(lang))
+
+
 for lang in LANGS:
     t = T[lang]; root = '' if lang == 'en' else '../'; num = lambda v, d=0: ('%.*f' % (d, v)).replace('.', '.' if lang == 'en' else ','); cards, tabs, rows = [], [], []
     org = lambda n: t[N['pictures'][n]['origin']]; src = lambda n, w: '%simg/%s-%d.webp' % (root, n, w); srcset = lambda n, ws: ', '.join('%s %dw' % (src(n, w), w) for w in ws)
@@ -147,8 +168,10 @@ for lang in LANGS:
              langs=''.join('<a href="%s%s" lang="%s" hreflang="%s"%s>%s</a>' % (root, '?lang=en' if l == 'en' else l + '/', l, l, ' aria-current="true"' if l == lang else '', LANGS[l]) for l in LANGS),
              alternates=''.join('<link rel="alternate" hreflang="%s" href="%s">' % (l, addr(l)) for l in LANGS) + '<link rel="alternate" hreflang="x-default" href="%s">' % URL,
              redirect='' if lang != 'en' else "<script>try{var l=/[?&]lang=en/.test(location.search)?'en':localStorage.lang||(navigator.language||'').slice(0,2);if(/^(%s)$/.test(l))location.replace(l+'/'+location.hash)}catch(e){}</script>" % '|'.join(order[1:]))
-    page = re.sub(r'@([a-z]+\d?)@', lambda m: V[m[1]], tpl); o = os.path.join(DOCS, '' if lang == 'en' else lang); os.makedirs(o, exist_ok=True)
-    with open(os.path.join(o, 'index.html'), 'w', encoding='utf8', newline='\n') as g: g.write(page)
+    V.update(privacy='privacy.html', near=esc(legal.L[lang]['near']), short=esc(legal.L[lang]['short']), policy='@policy@'); o = os.path.join(DOCS, '' if lang == 'en' else lang); os.makedirs(o, exist_ok=True)
+    page = re.sub(r'@([a-z]+\d?)@', lambda m: V[m[1]], tpl)
+    for name, p in (('index.html', page), ('privacy.html', privacy(page, lang))):
+        with open(os.path.join(o, name), 'w', encoding='utf8', newline='\n') as g: g.write(p.replace('@policy@', policy(p)))
 
 # ---- the two pictures of the README say where they come from too
 p = os.path.join(REPO, 'README.md'); a = open(p, encoding='utf8').read(); o = {N['pictures'][n]['origin'] for n in re.findall(r'docs/img/(\w+)-\d+\.webp', a) if n in N['pictures']}
