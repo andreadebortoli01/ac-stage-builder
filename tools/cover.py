@@ -2,12 +2,14 @@
 usage: python tools/cover.py <id> [--shots N]     (N > 0: also N plain pictures, build/tracks/<id>_photo_<k>.jpg)
 
 The camera is chosen by itself: many positions along the course are drawn small, the one with road, mountains, houses and some sky
-wins. Needs OpenGL 3.3 (moderngl); without it the stage keeps the drawn preview made by the builder."""
-import sys, os, io, json, math
+wins. Needs OpenGL 3.3 (moderngl); without it the stage keeps the drawn preview made by the builder.
+Open world ("zone" in <id>_centerline.npz): views from above the roads of the whole square, map of all its roads instead of the line."""
+import sys, os, io, re, json, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from paths import WORK as ROOT
+from scipy.spatial import cKDTree
 import kn5
 
 W, H = 1022, 575
@@ -116,7 +118,8 @@ class Scene:
         for p in (self.pr, self.sk): p['sun'].value = tuple(s); p['haze'].value = HAZE
         self.sk['seed'].value = seed; c.disable(self.gl.DEPTH_TEST); self.sky.render(self.gl.TRIANGLE_STRIP); c.enable(self.gl.DEPTH_TEST)
         self.pr['s'].value = 0; self.pr['d0'].value = 1; self.pr['d1'].value = 2; self.shadow[0][0].use(1); self.shadow[1][0].use(2); self._draw(); c.copy_framebuffer(rs, fb)
-        a = np.frombuffer(rs.read(components=3, dtype='f2'), 'f2').reshape(sz[1], sz[0], 3)[::-1].astype(np.float32); fb.release(); rs.release()
+        a = np.frombuffer(rs.read(components=3, dtype='f2'), 'f2').reshape(sz[1], sz[0], 3)[::-1].astype(np.float32)
+        for f_ in (fb, rs): [b.release() for b in (*f_.color_attachments, f_.depth_attachment) if b]; f_.release()
         a = a.reshape(size[1], ss, size[0], ss, 3).mean((1, 3)); a = np.nan_to_num(np.clip(a, 0, 30)); y = a @ np.array([0.25, 0.65, 0.10], np.float32)
         a *= np.clip(0.21 / max(np.exp(np.log(y + 1e-3).mean()), 0.05), 0.6, 2.0) ** 0.8               # exposure, then a film curve
         a = np.clip(a * (2.51 * a * 0.62 + 0.03) / (a * 0.62 * (2.43 * a * 0.62 + 0.59) + 0.14) * 0.62, 0, 1) ** (1 / 2.2)
@@ -142,6 +145,63 @@ def score(kl, dist, hgt, bend):
             - 6 * near - 2.0 * max(ground - 0.45, 0) - 2.0 * max(tr - 0.5, 0) - 3.0 * max(road - 0.38, 0) - 2.5 * max(ho - 0.3, 0) - (1.5 if road < 0.02 else 0))
 
 
+def solids(k):
+    """open world, from the model: points of the ground and the roads, of the roofs (one every 12 m), of the mountains (> 2.5 km)"""
+    G, R, F = [], [], []
+
+    def walk(n):
+        if 'v' in n:
+            p = n['v'][:, :3]
+            if re.match(r'\d', n['name']) and 'WALL' not in n['name']: G.append(p)
+            elif k['mats'][n['mat']]['name'].startswith('roof'): R.append(p)
+            elif n['name'].startswith('FAR_TERRAIN'): F.append(p[np.hypot(p[:, 0], p[:, 2]) > 2500])
+        for c in n['ch']: walk(c)
+    walk(k['root']); R = np.concatenate(R) if R else np.zeros((0, 3), np.float32); return np.concatenate(G), R[np.unique(np.floor(R[:, [0, 2]] / 12), axis=0, return_index=True)[1]], np.concatenate(F) if F else np.zeros((0, 3), np.float32)
+
+
+def zone_views(zone, roads, k, n=110):
+    """camera positions over the roads of an open world. Judged first without drawing: houses and roads in sight (straight line over
+    the relief), mountains above the near skyline, height over the land in front. The `n` best are then drawn small"""
+    G, B, F = solids(k); x0, x1, z0, z1 = zone; side = x1 - x0; kd = cKDTree(G[:, [0, 2]]); hgt = lambda x, z: G[kd.query(np.stack([x, z], -1))[1], 1]
+    c = 25.0; nx = int((side + 2000) / c); gx, gz = x0 - 1000 + (np.arange(nx) + .5) * c, z0 - 1000 + (np.arange(nx) + .5) * c; GX, GZ = np.meshgrid(gx, gz); HG = hgt(GX, GZ)
+    top3 = HG[:nx // 3 * 3, :nx // 3 * 3].reshape(nx // 3, 3, nx // 3, 3).max((1, 3)) + 10; a = np.arange(nx // 3) * 3 + 1; A = np.stack([*np.meshgrid(gx[a], gz[a]), top3], -1).reshape(-1, 3)[:, [0, 2, 1]]         # near skyline, with the trees
+    if len(F): L = np.hypot(F[:, 0], F[:, 2]); a = (np.arctan2(F[:, 0], -F[:, 2]) * 20).astype(int) * 100 + (np.log(L) * 6).astype(int); o = np.lexsort((-F[:, 1], a)); F = F[o[np.r_[True, np.diff(a[o]) != 0]]]          # far one: the highest points
+    ground = lambda x, z: HG[np.clip(((z - z0 + 1000) / c).astype(int), 0, nx - 1), np.clip(((x - x0 + 1000) / c).astype(int), 0, nx - 1)]
+    q = np.concatenate([q[::8] for q, _, _ in roads]); Rd = np.c_[q[:, 0], hgt(q[:, 0], q[:, 1]) + 1, q[:, 1]]; cell = np.floor((q - [x0, z0]) / side * 11).astype(int) @ [100, 1]; m = np.minimum.reduce([q[:, 0] - x0, x1 - q[:, 0], q[:, 1] - z0, z1 - q[:, 1]]) > 60
+    o = np.lexsort((-Rd[:, 1], cell, ~m)); o = o[m[o]]; first = np.r_[True, np.diff(cell[o]) != 0]; ix = np.where(first)[0]; spots = Rd[np.unique(np.r_[o[ix], o[(ix + np.r_[ix[1:], len(o)]) // 2]])]          # the highest and a middle one of every cell
+    T = np.r_[B, Rd]; house = np.arange(len(T)) < len(B); H = np.radians(np.arange(0, 360, 15)); wrap = lambda a: np.abs((a + np.pi) % (2 * np.pi) - np.pi); t = np.linspace(.06, .94, 14)[:, None]; bins = lambda a: ((a % (2 * np.pi)) * 36 / (2 * np.pi)).astype(int) % 36; out = []
+    for p in spots:
+        for h in (10.0, 24.0, 45.0, 75.0):
+            e = p + [0, h, 0]; v = T - e; D = np.hypot(v[:, 0], v[:, 2]); near = (D > 40) & (D < 1600); w = v[near]; Dn = D[near]
+            see = (ground(e[0] + w[:, 0] * t, e[2] + w[:, 2] * t) + 5 < e[1] + w[:, 1] * t).all(0); az = np.arctan2(w[:, 0], -w[:, 2]); g = see * np.exp(-Dn / 500) * np.minimum(Dn / 120, 1); hs = house[near]
+            sky = np.full((2, 36), -.2)
+            for l, X, far in ((0, A, 200), (1, F, 2000)): w = X - e; L = np.hypot(w[:, 0], w[:, 2]); f = L > far; np.maximum.at(sky[l], bins(np.arctan2(w[f, 0], -w[f, 2])), w[f, 1] / L[f])
+            for a in H:
+                fr = wrap(az - a) < .44; b = wrap((np.arange(36) + .5) * np.pi / 18 - a) < .5; top = np.maximum(sky[0][b], sky[1][b]); x, z = e[0] + math.sin(a) * np.arange(100, 700, 50), e[2] - math.cos(a) * np.arange(100, 700, 50)
+                if not (x0 < x[5] < x1 and z0 < z[5] < z1): continue                        # it looks out of the square: coarse ground
+                out.append((g[fr & hs].sum(), g[fr & ~hs].sum(), np.degrees(np.clip(sky[1][b] - np.maximum(sky[0][b], 0), 0, .2)).mean() + .5 * np.degrees(np.clip(top, 0, .25)).mean(), e[1] - ground(x, z).mean(), e, a, float(np.degrees(np.arctan(top.mean()))), h))
+    J = np.array([r[:4] for r in out]); J = np.minimum(J / np.maximum(np.percentile(J, 97, 0), 1e-6), 1.2) @ [1.2, 1.0, 1.2, .5]; pick = []
+    for i in np.argsort(-J):
+        if len(pick) == n: break
+        if any(np.hypot(*(out[i][4] - out[j][4])[[0, 2]]) < side / 15 and wrap(out[i][5] - out[j][5]) < .8 and abs(out[i][7] / out[j][7] - 1) < .5 for j in pick): continue
+        pick.append(i)
+    return [(*out[i][4], out[i][5], math.radians(np.clip(out[i][6] - 8, -20, 3)), out[i][7]) for i in pick], hgt
+
+
+def camera(v):
+    """(x, y, z, heading from north, pitch, height over the road) -> eye and direction"""
+    return np.array(v[:3], float), np.array([math.sin(v[3]) * math.cos(v[4]), math.sin(v[4]), -math.cos(v[3]) * math.cos(v[4])])
+
+
+def zone_score(kl, dist, pitch, hgt):
+    """village, roads and mountains under a quarter of sky, no tree or wall in the way; from a drone, not from a plane"""
+    up = np.degrees(pitch + np.arctan((1 - (np.arange(144) + .5) / 72) * math.tan(math.radians(29)) * 144 / 256))[:, None]; mnt = (dist > 1200) & (kl > 0) & (up > 0.4)
+    n = kl.size; fr = lambda m: m.sum() / n; sky = fr(kl == 0); road = np.isin(kl, (1, 6)); ho = (kl == 3) & (dist < 1500); near = fr((dist < 14) & (kl > 0)); tr = kl == 2; top = kl[:40, 160:]
+    return (1.0 - min(abs(sky - 0.26) / 0.26, 1.5) + 1.5 * min(fr(mnt) / 0.10, 1) ** .7 + 1.3 * min(fr(road) / 0.05, 1) ** .7 + 1.4 * min(fr(ho) / 0.07, 1) ** .7 + 0.3 * min(fr(tr) / 0.15, 1)
+            - 6 * near - 2.5 * max(fr(tr) - 0.42, 0) - 2.5 * max(fr(tr & (dist < 90)) - 0.12, 0) - 2.5 * max(fr(ho) - 0.25, 0) - 1.5 * max(fr(kl == 5) - 0.5, 0) - 0.4 * (top > 0).mean()
+            - 4.0 * max(fr(ho & (dist < 80)) - 0.05, 0) - 40 * max(0.025 - fr(road), 0) - 0.5 * max(hgt - 45, 0) / 30 - 0.5 * max(24 - hgt, 0) / 14)
+
+
 def sun_for(f):
     """behind the camera, over one shoulder: about 60 deg from the view axis, 38 deg high, on the southern half of the sky"""
     az = math.atan2(f[0], -f[2]); best = None                            # azimuth from north, clockwise (Z points south)
@@ -163,22 +223,33 @@ def fit(d, text, width, size, *names):
     return font(size, *names)
 
 
-def compose(photo, ui, d, circuit=False):
-    """title, numbers, outline and height profile over the photo"""
+def zone_map(g, box, zone, roads, q):
+    """map of an open world: every road of the square thin and white, the main one yellow on top"""
+    x, y, s = box; k = s / (zone[1] - zone[0]); g.rounded_rectangle([x - 7 * q, y - 7 * q, x + s + 7 * q, y + s + 7 * q], 7 * q, fill=(12, 16, 22, 118), outline=(255, 255, 255, 80), width=q)
+    P = [([tuple(p) for p in (r[::2] - [zone[0], zone[2]]) * k + [x, y]] + [tuple((r[-1] - [zone[0], zone[2]]) * k + [x, y])], main) for r, _, main in roads]
+    for want, c, w in ((False, (255, 255, 255, 205), 1.0), (True, (12, 16, 22, 190), 5.0), (True, (250, 200, 0, 255), 2.6)):
+        for p, main in P:
+            if main == want: g.line(p, fill=c, width=max(int(round(w * q)), 1), joint='curve')
+
+
+def compose(photo, ui, d, circuit=False, zone=None):
+    """title, numbers, outline and height profile over the photo; zone: (its square, its roads, their heights) of an open world"""
     q = 2; w, h = photo.width * q, photo.height * q; im = photo.resize((w, h), Image.LANCZOS).convert('RGB'); a = np.asarray(im).astype(np.float32)
     y = np.linspace(0, 1, h)[:, None]; x = np.linspace(0, 1, w)[None, :]; dark = np.clip((y - 0.52) / 0.48, 0, 1) ** 1.3 * 0.86; dark = np.maximum(dark, np.clip(1 - np.hypot((x - 1) * 1.5, y * 1.7) / 0.62, 0, 1) * 0.42)
     a = a * (1 - dark[..., None]) + np.array([12, 15, 20], np.float32) * dark[..., None]; im = Image.fromarray(a.astype(np.uint8)); lay = Image.new('RGBA', (w, h), (0, 0, 0, 0)); g = ImageDraw.Draw(lay)
     i0, i1 = int(d['I_START']), int(d['I_FINISH']) + 1; X, Z, Y, S = (np.asarray(d[k])[i0:i1] for k in ('CX', 'CZ', 'H', 'S')); S = S - S[0]; yel = (250, 200, 0, 255); m = 34 * q
     # profile along the bottom edge
     lo, hi = Y.min(), Y.max(); px = S / S[-1] * w; py = h - 10 * q - (Y - lo) / max(hi - lo, 30) * 62 * q
-    if not circuit: g.polygon([(0, h)] + list(zip(px, py)) + [(w, h)], fill=(250, 200, 0, 46)); g.line(list(zip(px, py)), fill=(250, 200, 0, 220), width=2 * q, joint='curve')
+    if not circuit and not zone: g.polygon([(0, h)] + list(zip(px, py)) + [(w, h)], fill=(250, 200, 0, 46)); g.line(list(zip(px, py)), fill=(250, 200, 0, 220), width=2 * q, joint='curve')
     # outline, top right
     bw, bh = 176 * q, 150 * q; k = min(bw / max(np.ptp(X), 1), bh / max(np.ptp(Z), 1)); ox, oy = w - m - np.ptp(X) * k, 30 * q; P = list(zip(ox + (X - X.min()) * k, oy + (Z - Z.min()) * k))
-    g.line(P, fill=(0, 0, 0, 120), width=8 * q, joint='curve'); g.line(P, fill=(255, 255, 255, 255), width=4 * q, joint='curve')
-    for p, c in ((P[0], (60, 215, 90, 255)), (P[-1], (235, 60, 50, 255)))[:1 if circuit else 2]: g.ellipse([p[0] - 6 * q, p[1] - 6 * q, p[0] + 6 * q, p[1] + 6 * q], fill=c, outline=(255, 255, 255, 255), width=q)
+    if zone: zone_map(g, (w - m - 172 * q, 33 * q, 172 * q), zone[0], zone[1], q)
+    else: g.line(P, fill=(0, 0, 0, 120), width=8 * q, joint='curve'); g.line(P, fill=(255, 255, 255, 255), width=4 * q, joint='curve')
+    for p, c in ((P[0], (60, 215, 90, 255)), (P[-1], (235, 60, 50, 255)))[:0 if zone else 1 if circuit else 2]: g.ellipse([p[0] - 6 * q, p[1] - 6 * q, p[0] + 6 * q, p[1] + 6 * q], fill=c, outline=(255, 255, 255, 255), width=q)
     # title and numbers
-    name = ui['name']; f1 = fit(g, name, w - 2 * m, 50 * q, 'seguibl.ttf', 'arialbd.ttf'); f2 = font(20 * q, 'seguisb.ttf', 'arial.ttf'); f3 = font(23 * q, 'segoeuib.ttf', 'arialbd.ttf'); base = h - 92 * q
+    name = ui['name']; f1 = fit(g, name, w - 2 * m, 50 * q, 'seguibl.ttf', 'arialbd.ttf'); f2 = font(20 * q, 'seguisb.ttf', 'arial.ttf'); f3 = font(23 * q, 'segoeuib.ttf', 'arialbd.ttf'); base = h - (54 if zone else 92) * q
     up = float(np.maximum(np.diff(Y), 0).sum()); num = ['%.2f km' % (S[-1] / 1000)] + ([] if circuit else ['+%.0f m' % up, 'quota %.0f\u2013%.0f m' % (lo, hi)]); xx = m
+    if zone: num = ['%s km\u00b2' % ('%.1f' % ((zone[0][1] - zone[0][0]) * (zone[0][3] - zone[0][2]) / 1e6)).replace('.0', ''), '%.*f km di strade' % (float(ui['length']) < 9950, float(ui['length']) / 1000), 'quota %.0f\u2013%.0f m' % (zone[2].min(), zone[2].max())]
     g.rectangle([m, base - 84 * q, m + 46 * q, base - 79 * q], fill=yel); g.text((m, base - 14 * q), name, font=f1, fill=(255, 255, 255, 255), anchor='ls')
     for t in [z.replace('.', ',') for z in num]:
         g.text((xx, base + 22 * q), t, font=f3, fill=yel, anchor='ls'); xx += g.textlength(t, font=f3) + 20 * q
@@ -187,8 +258,26 @@ def compose(photo, ui, d, circuit=False):
     im = im.convert('RGBA'); im.alpha_composite(sh); im.alpha_composite(lay); return im.convert('RGB').resize(photo.size, Image.LANCZOS)
 
 
+def zone_main(sc, sid, base, d, ui, shots):
+    """open world: the best view is moved a little until it does not get better; the plain pictures are spread over the square"""
+    from check_roads import square_roads
+    Z = d['zone']; seed = (sum(map(ord, sid)) % 97) / 97.0; roads = square_roads(d, json.load(open(base + '_qa.json'))); V, hgt = zone_views(Z, roads, sc.k); sc.k = None          # (the model is on the graphics card by now)
+    rate = lambda v: zone_score(*sc.look(camera(v)), v[4], v[5]); C = sorted(((rate(v), v) for v in V), key=lambda c: -c[0]); n = len(C)
+    for i in range(min(4, n)):
+        for step in (1.0, 0.5):
+            s0, v = C[i]
+            for dh, da, dp in ((8, 0, 0), (-8, 0, 0), (0, .2, 0), (0, -.2, 0), (0, 0, .05), (0, 0, -.05)): t = (v[0], v[1] + dh * step, v[2], v[3] + da * step, v[4] + dp * step, v[5] + dh * step); C[i] = max(C[i], (rate(t), t) if t[5] > 8 else (-9, t), key=lambda c: c[0])
+    C.sort(key=lambda c: -c[0]); s0, v = C[0]; cam = camera(v); q = np.concatenate([q for q, _, _ in roads]); compose(sc.shot(cam, sun_for(cam[1]), seed=seed), ui, d, zone=(Z, roads, hgt(q[:, 0], q[:, 1]))).save(os.path.join(base, 'ui', 'preview.png'))
+    print('cover: best of %d views, from (%.0f, %.0f) %.0f m above the road, score %.2f' % (n, v[0], v[2], v[5], s0)); used = []; half = (Z[1] - Z[0]) / 2
+    while len(used) < min(shots, n):
+        far = lambda c, u: 2.8 * min(np.hypot(c[1][0] - u[0], c[1][2] - u[2]) / half, 1) + min(abs((c[1][3] - u[3] + np.pi) % (2 * np.pi) - np.pi), 1)         # away from the others and looking elsewhere, but not at any price
+        c = max((c for c in C if c[1] not in used), key=lambda c: c[0] + min((far(c, u) for u in used), default=0))
+        used.append(c[1]); cam = camera(c[1]); sc.shot(cam, sun_for(cam[1]), (1600, 900), seed=seed).save('%s_photo_%d.jpg' % (base, len(used)), quality=90)
+
+
 def main(sid, shots=0):
     base = os.path.join(ROOT, 'build', 'tracks', sid); d = dict(np.load(base + '_centerline.npz')); ui = json.load(open(os.path.join(base, 'ui', 'ui_track.json'), encoding='utf8')); sc = Scene(sid); C = []
+    if 'zone' in d: return zone_main(sc, sid, base, d, ui, shots)
     for cam, s, hgt, bend in candidates(d): kl, di = sc.look(cam); C.append((score(kl, di, hgt, bend), s, cam))
     C.sort(key=lambda c: -c[0]); best = C[0]; seed = (sum(map(ord, sid)) % 97) / 97.0
     photo = sc.shot(best[2], sun_for(best[2][1]), seed=seed); compose(photo, ui, d, ui.get('run') == 'circuit').save(os.path.join(base, 'ui', 'preview.png'))
