@@ -68,7 +68,7 @@ class Scene:
     def __init__(self, sid):
         import moderngl
         self.gl = moderngl; self.c = c = moderngl.create_standalone_context(); c.enable(moderngl.DEPTH_TEST)
-        k = kn5.read(os.path.join(ROOT, 'build', 'tracks', sid, sid + '.kn5'), with_tex=True, with_geo=True); self.k = k; tex = dict(k['tex'])
+        k = kn5.read(os.path.join(ROOT, 'build', 'tracks', sid, sid + '.kn5'), with_tex=True, with_geo='map'); self.k = k; tex = dict(k['tex'])
         self.pr = c.program(vertex_shader=VS, fragment_shader=FS)
         self.dp = c.program(vertex_shader='#version 330\nuniform mat4 M; in vec3 p; in vec2 t; out vec2 T; void main(){ gl_Position = M * vec4(p, 1); T = t; }',
                             fragment_shader='#version 330\nuniform sampler2D s; uniform float at; in vec2 T; void main(){ if(at > 0. && texture(s, T).a < at) discard; }')

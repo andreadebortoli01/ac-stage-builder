@@ -160,7 +160,12 @@ def network_heights(R, links, over=((), ())):
         for (j, f) in L[1:]: k, g = L[0]; add([[k, k + 1, j, j + 1]], [1 - g, g, f - 1, -f], 0.0, 3e4)
     a, b, gap, lim = links; k = gap < -0.12 * lim            # roads that overlap are level with each other: they climb or drop only after parting
     if k.any(): add(np.c_[a[k], b[k]], [1.0, -1.0], 0.0, 800.0 * np.clip((-0.12 * lim[k] - gap[k]) / (0.15 * lim[k]), 0.03, 1))
-    S = np.concatenate([r['s'] for r in R])
+    S = np.concatenate([r['s'] for r in R]); Q = np.concatenate([r['q'] for r in R]); tg = np.concatenate([_tangent(r['q'], r['closed']) for r in R]); last = np.zeros(N, bool); last[off[1:] - 1] = True; one = np.zeros(N, bool); one[off[:-1]] = True
+    # roads that run beside each other (a lane that leaves at a narrow angle): what is left between them may differ as much as a road leans
+    # and, once a strip of ground lies between, as much as a steep bank; the rest is climbed after they have parted
+    pa, pb = np.r_[a, b], np.r_[b, a]; pg = np.r_[gap, gap]; x = ((Q[pa] - Q[pb]) * tg[pb]).sum(1); nb = pb + np.where(x > 0, 1, -1); ok = ~(last[pb] & (x > 0)) & ~(one[pb] & (x < 0)) & (pg < 1.5); ok[ok] = np.abs(x[ok]) <= 0.52 * np.abs(S[nb[ok]] - S[pb[ok]])
+    pa, pb, pg, nb, x = pa[ok], pb[ok], pg[ok], nb[ok], np.abs(x[ok]); pf = x / np.abs(S[nb] - S[pb]); pd = np.linalg.norm(Q[pa] - Q[pb], axis=1)
+    par = np.clip((np.abs((tg[pa] * tg[pb]).sum(1)) - 0.5) / 0.4, 0, 1); side = (0.10 - 0.06 * par) * pd + 1.5 * np.maximum(pg - 0.7, 0); beside = np.zeros(len(pa), bool); bs = np.zeros(len(pa))
     base = (ii, jj, vv, bb, m); e = np.concatenate([np.arange(o, o2 - 1) for o, o2 in zip(off, off[1:])]); ds = S[e + 1] - S[e]
     gm = np.concatenate([r['gmax'] / (1 + 1.5 * r['hw'][1:] * np.maximum(r['bend'][1:], r['bend'][:-1])) for r in R]) * ds          # gentler in the bends
     act = np.zeros(len(e), bool); sg = np.zeros(len(e)); up, lw = (np.asarray(x, int) for x in over); low = np.zeros(len(up), bool)
@@ -169,10 +174,13 @@ def network_heights(R, links, over=((), ())):
         ii, jj, vv, bb, m = [list(x) if isinstance(x, list) else x for x in base]
         if act.any(): add(np.c_[e[act] + 1, e[act]], [1.0, -1.0], sg[act] * gm[act], np.where(rail[e[act]], 2e5, 4e3))          # (a train does not climb: there the road gives way)
         if low.any(): add(np.c_[up[low], lw[low]], [1.0, -1.0], room[low] + 0.1, 3e3)          # a bridge leaves room for the road below
+        if beside.any(): add(np.c_[pa, pb, nb][beside], np.c_[np.ones(len(pa)), pf - 1, -pf][beside], (bs * side)[beside], 6e3)
         A = csr_matrix((np.concatenate(vv), (np.concatenate(ii), np.concatenate(jj))), (m, N)); y = spsolve((A.T @ A).tocsc(), A.T @ np.concatenate(bb))
         g = y[e + 1] - y[e]; new = act | (np.abs(g) > gm * 1.02)
         l2 = low | (y[up] - y[lw] < room)
-        if (new == act).all() and (l2 == low).all(): break
+        z = y[pa] - (1 - pf) * y[pb] - pf * y[nb]; b2 = beside | (np.abs(z) > side + 0.02)
+        if (new == act).all() and (l2 == low).all() and (b2 == beside).all(): break
+        bs = np.where(beside, bs, np.sign(z)); beside = b2
         sg = np.where(act, sg, np.sign(g)); act = new; low = l2
     for r, o, o2 in zip(R, off, off[1:]): r['y'] = y[o:o2]
     return int(act.sum()), it
@@ -245,7 +253,9 @@ class Heights:
         self.y = np.concatenate([r['y'] for r in R]); self.hw = np.concatenate([r['hw'] for r in R]); self.sid = np.concatenate([np.full(len(r['s']), k) for k, r in enumerate(R)])
         self.g = np.concatenate([np.gradient(r['y'], r['s']) for r in R]); self.tg = np.concatenate([_tangent(r['q'], r['closed']) for r in R]); self.R = R; self.kd = cKDTree(self.Q)
         self.imp = np.concatenate([np.full(len(r['s']), -0.25 * min(r.get('rank', 0), 14)) for r in R])          # the main road keeps its heights, the others adapt
-        a, b, gap, _ = lk; n, m = len(self.Q), len(R); mu = np.clip(1 - (gap - 1.0) / 3.0, 0, 1); mu = mu * mu * (3 - 2 * mu)
+        a, b, gap, _ = lk; n, m = len(self.Q), len(R); par = np.clip((np.abs((self.tg[a] * self.tg[b]).sum(1)) - 0.6) / 0.3, 0, 1)
+        mu = np.clip(1 - (gap - 1.0 + 1.1 * par) / (3.0 - 2.2 * par), 0, 1);          # (side by side: on their own as soon as there is ground between them)
+        mu = mu * mu * (3 - 2 * mu)
         # link[sample, road]: 1 while they touch, fading out as they part (column m + road: the road folded on itself)
         i = np.r_[a, b]; o = np.r_[b, a]; v = np.r_[mu, mu]; col = np.where(self.sid[o] == self.sid[i], self.sid[o] + m, self.sid[o]); k = np.argsort(v); L = {}
         key = i[k] * (2 * m) + col[k]; u, p = np.unique(key[::-1], return_index=True); self.key = u; self.val = v[k][::-1][p]; self.m = m
@@ -343,9 +353,10 @@ class Surface:
 
 
 # ------------------------------------------------------------------ 2. geometry and heights
-def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, kind, near, ends=None, log=print, walls=None, rails=None):
+def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, kind, near, ends=None, log=print, walls=None, rails=None, sure=lambda x, z: 0.0):
     """course(V) / pkg(V) -> (distance from the edge, < 0 inside; height; course index), arms = side arms of the roundabouts,
     ground(V) -> height, half_width(tags), kind(tags) -> material, near(V, wid) -> samples to build
+    sure(x, z) -> 1 where the heights come from a laser survey (nothing to doubt on a hillside), 0 where they do not
     ends {node: (half width, left vector)}: the two ends of the course, where a road simply goes on
     -> strips (list of dict), junctions with the course [(point, half width)]
     Railways (is_rail) are solved together with the roads, so that level crossings and bridges fit, and come last: at a level crossing the
@@ -415,7 +426,7 @@ def plan(ways, xz, skip, course_nodes, course, pkg, arms, ground, half_width, ki
             d, j = cKDTree(rp['p']).query(q); m = (d < 1.5) & (e >= 0.3); fi.append(np.where(m)[0]); fy.append(rp['y'][j[m]])
         for n in set(p['nodes']): at_node[n].append(len(geo))
         u = _tangent(q, closed); bend = np.abs(np.gradient(np.unwrap(np.arctan2(u[:, 1], u[:, 0])), s)); bend = gaussian_filter1d(bend, 1.0)
-        nv = np.c_[-u[:, 1], u[:, 0]] * 12.0; across = np.abs(ground(q + nv) - ground(q - nv)) / 24.0          # steep hillside: the DTM is unsure there (see road_profile.fit_heights)
+        nv = np.c_[-u[:, 1], u[:, 0]] * 12.0; across = np.abs(ground(q + nv) - ground(q - nv)) / 24.0 * (1 - 0.8 * sure(q[:, 0], q[:, 1]))          # steep hillside: the DTM is unsure there (see road_profile.fit_heights)
         geo.append(dict(rail=rail, rank=0 if rail else p['rank'], bend=bend, p=p, s=s, q=q, t=t, w=np.where(air, 0.0, np.where(bank, 0.02, 1 / (1 + (7.0 * across) ** 2))), stiff=1500.0 if rail else (150.0, 150.0, 20.0, 6.0, 3.0)[p['rank']] if p['rank'] < 5 else 1.0, lay=np.array([layer(tag(w)) for w in p['wids']])[ei], fix=(np.concatenate(fi), np.concatenate(fy)), hw=hw, air=air, closed=closed, on_course=on_course,
                         node_s=node_s, nodes=list(zip(p['nodes'], node_s)), gmax=(0.03 if rail else 0.07 if p['rank'] < 2 else 0.10 if p['rank'] == 2 else 0.14 if p['rank'] < 4 else 0.18 if p['rank'] < 10 else 0.25 if p['rank'] < 14 else 0.33)))
         line.append(cKDTree(q))

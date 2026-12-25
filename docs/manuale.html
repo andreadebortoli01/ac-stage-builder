@@ -23,7 +23,7 @@ table{width:100%;border-collapse:collapse;font-size:.96rem} th,td{padding:9px 14
 <body>
 <header><img src="logo.svg" alt=""><h1>Manuale</h1><p>Come creare una pista di Assetto Corsa da una strada vera con AC Stage Builder. Per una prova servono pochi clic; il resto del manuale ti serve quando vuoi rifinirla o qualcosa non va.</p></header>
 <div class="g">
-<nav aria-label="Capitoli"><a href="#subito">La prima pista</a><a href="#prova">Prova speciale</a><a href="#zona">Zona open world</a><a href="#cerca">Cercare vie e incroci</a><a href="#geojson">Importare un GeoJSON</a><a href="#gara">Allestimento gara</a><a href="#crea">Creare e guidare</a><a href="#modifica">Modificare una pista</a><a href="#fluido">Se il gioco scatta</a><a href="#problemi">Problemi comuni</a><a href="#condividere">Condividere</a></nav>
+<nav aria-label="Capitoli"><a href="#subito">La prima pista</a><a href="#prova">Prova speciale</a><a href="#zona">Zona open world</a><a href="#cerca">Cercare vie e incroci</a><a href="#geojson">Importare un GeoJSON</a><a href="#gara">Allestimento gara</a><a href="#anteprima">Anteprima 3D</a><a href="#crea">Creare e guidare</a><a href="#modifica">Modificare una pista</a><a href="#fluido">Se il gioco scatta</a><a href="#problemi">Problemi comuni</a><a href="#codice">Codice di una pista</a><a href="#condividere">Condividere</a></nav>
 <div>
 <section id="subito"><h2>La prima pista</h2>
 <ol><li>Apri <b>AC Stage Builder</b>. La prima volta controlla in fondo che la cartella di Assetto Corsa sia giusta.</li>
@@ -96,6 +96,17 @@ table{width:100%;border-collapse:collapse;font-size:.96rem} th,td{padding:9px 14
 <p>Ci sono anche con l'allestimento su No. Per toglierle, scrivi nel file della pista <code>"people": false</code> o <code>"car_parks": false</code>.</p>
 </section>
 
+<section id="anteprima"><h2>Anteprima 3D</h2>
+<p>Quando il percorso o la zona sono sulla mappa, premi <b>Anteprima 3D</b>: vedi terreno e strada prima di creare la pista. Le altezze sono quelle vere, non esagerate.</p>
+<div class="t"><table><thead><tr><th>Per fare questo</th><th>Fai così</th></tr></thead><tbody>
+<tr><td>Girare attorno</td><td>Trascina con il mouse, o usa le frecce</td></tr>
+<tr><td>Avvicinarti</td><td>Rotella, o i tasti + e −</td></tr>
+<tr><td>Spostarti</td><td>Trascina con il tasto destro</td></tr>
+<tr><td>Percorrere la strada</td><td>Scegli <b>Guida</b>; la barra spaziatrice ferma e riprende</td></tr>
+<tr><td>Chiudere</td><td>Esc</td></tr></tbody></table></div>
+<p>Il colore della strada è la pendenza: giallo in piano, rosso e viola dove è più ripida. In una zona senza giro sono colorate tutte le strade, e <b>Guida</b> non si può scegliere: aggiungi almeno due tappe.</p>
+<p>Prima del download le quote sono approssimate, e strade attorno e case non ci sono ancora. Compaiono quando i dati di quel posto sono già sul tuo computer. In basso a destra c'è scritto da dove vengono le quote. Ponti e gallerie sono semplificati.</p></section>
+
 <section id="crea"><h2>Creare e guidare</h2>
 <p>Mentre lavora, il programma mostra la fase in corso. Puoi fermarlo con <b>Ferma</b>. Se chiudi la finestra durante la creazione, la pista non viene installata.</p>
 <p>Alla fine il programma ripercorre tutte le strade per cercare buchi e gradini, e scrive cosa ha trovato nel <b>registro</b>, sotto "Dettagli tecnici". Poi copia la pista in Assetto Corsa. Se Content Manager era già aperto e non la vedi, riavvialo.</p>
@@ -115,6 +126,10 @@ table{width:100%;border-collapse:collapse;font-size:.96rem} th,td{padding:9px 14
 <h3>Una casa, un muro o una larghezza sono sbagliati</h3><p>Il programma usa quello che trova su OpenStreetMap e stima il resto. Il tipo di edificio, per esempio, spesso manca. Se correggi la mappa su <a href="https://www.openstreetmap.org/fixthemap">OpenStreetMap</a>, la prossima pista che scarica quei dati sarà migliore.</p>
 <h3>Windows mostra un avviso all'installazione</h3><p>Il programma non ha una firma a pagamento. Come controllare il file è spiegato nella <a href="https://andreadebortoli01.github.io/ac-stage-builder/it/privacy.html#security">pagina sulla sicurezza</a>.</p>
 <h3>Le mie piste dopo un aggiornamento</h3><p>Restano come sono. Per avere le novità devi ricrearle.</p></section>
+
+<section id="codice"><h2>Codice di una pista</h2>
+<p>Con <b>Copia codice</b> la pista diventa un testo breve che comincia con <code>ACSB1-</code>: mandalo in chat a chi ha il programma. Chi lo riceve preme <b>Incolla codice</b>, controlla la mappa e crea la pista sul suo computer. Puoi anche salvarlo in un file <code>.acsb</code>.</p>
+<ul><li>Dentro ci sono punti, nomi, lunghezza o lato e allestimento gara. Non ci sono cartelle, né il nome utente del computer.</li><li>Non passa da nessun server: resta dove lo mandi tu.</li><li>Chi lo riceve vede il punto esatto della partenza. Se è casa tua, spostala prima.</li><li>Le modifiche scritte a mano nel file della pista non entrano nel codice.</li><li>Se il codice è rovinato o incompleto, il programma lo rifiuta e ti dice perché. Incollarlo non crea e non sostituisce nessuna pista.</li></ul></section>
 
 <section id="condividere"><h2>Condividere</h2>
 <p>Puoi condividere le piste, non venderle, sempre con il loro file <code>ATTRIBUTION.txt</code>. Prima controlla da dove partono: chi riceve la pista vede il luogo esatto. Se parte da casa tua, sposta la partenza.</p>

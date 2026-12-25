@@ -1,7 +1,7 @@
 """Makes a built .kn5 cheaper to draw, without touching what it looks like from the road: neighbouring pieces of the same material become
 one (fewer draw calls, which is what an open world costs most), flat things cast no shadow, what cannot be seen from far away is not drawn there.
 usage: python tools/lighten.py <file.kn5> [out.kn5]          (build_track.py does it by itself)"""
-import sys, re, struct, numpy as np
+import sys, os, re, struct, mmap, numpy as np
 
 #      name                                        drawn up to (m, from its edge)      casts a shadow (None = as it was)
 RULES = ((r'GRASS_UNDER|SIDE_SKIRT', 350, 0), (r'HOUSE_\d', 1500, None), (r'VINES', 700, 0), (r'TREES', 2000, None), (r'TREETOPS', 1200, 0), (r'\d+(ROAD|DIRT|GRASS)', 0, 0), (r'GRASS_FILL|FAR_TERRAIN|COURSE_LINES', 0, 0))
@@ -9,7 +9,8 @@ CELL = 450.0; MAXV = 60000
 
 
 def lighten(path, out=None, cell=CELL):
-    b = open(path, 'rb').read(); p = 6; I = lambda: struct.unpack_from('<i', b, p)[0]
+    with open(path, 'rb') as f: b = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)          # read and written piece by piece: the whole file (over 1 GB in an open world) is never in memory
+    p = 6; I = lambda: struct.unpack_from('<i', b, p)[0]
     def i4():
         nonlocal p
         v = I(); p += 4; return v
@@ -48,18 +49,18 @@ def lighten(path, out=None, cell=CELL):
         g = G.setdefault((base, m['mat'], m['layer'], m['act'], tuple(m['fl']), m.get('far'), m['lo'], int(m['c'][0] // cell), int(m['c'][2] // cell)), [])
         if not g or sum(len(q['V']) for _, q in g[-1]) + len(m['V']) > MAXV: g.append([]); O.append(g[-1])
         g[-1].append((name, m))
-    B = bytearray(b[:cnt_at]) + struct.pack('<i', len(O)) + b[cnt_at + 4:first]
+    tmp = (out or path) + '.tmp'; f = open(tmp, 'wb', 1 << 20); f.write(b[:cnt_at] + struct.pack('<i', len(O)) + b[cnt_at + 4:first])
     for g in O:
         name, m = g[0]
-        if not isinstance(m, dict): B += m; continue
+        if not isinstance(m, dict): f.write(m); continue
         V = np.concatenate([q['V'] for _, q in g]); X = np.concatenate([q['X'].astype(np.int64) + o for (_, q), o in zip(g, np.cumsum([0] + [len(q['V']) for _, q in g[:-1]]))]); P = V[:, :3]
         if len(g) > 1: c = (P.min(0) + P.max(0)) / 2; r = float(np.linalg.norm(P - c, axis=1).max())
         else: c, r = m['c'], m['r']
         e = name.encode('utf8'); lo = m['far'] + r if 'far' in m else m['lo']
-        B += struct.pack('<i', 2) + struct.pack('<i', len(e)) + e + struct.pack('<iB', 0, m['act']) + bytes(m['fl']) + struct.pack('<i', len(V)) + V.tobytes() + struct.pack('<i', len(X)) + X.astype('<u2').tobytes()
-        B += struct.pack('<ii6f', m['mat'], m['layer'], m['li'], lo, *c, r) + bytes([m['ren']])
-    with open(out or path, 'wb') as f: f.write(B)
-    print('lighter to draw: %d pieces -> %d' % (len(L), len(O))); return len(L), len(O)
+        f.write(struct.pack('<i', 2) + struct.pack('<i', len(e)) + e + struct.pack('<iB', 0, m['act']) + bytes(m['fl']) + struct.pack('<i', len(V)) + V.tobytes() + struct.pack('<i', len(X)) + X.astype('<u2').tobytes()
+                + struct.pack('<ii6f', m['mat'], m['layer'], m['li'], lo, *c, r) + bytes([m['ren']]))
+    f.close(); n = len(L), len(O); L = O = G = g = m = V = X = P = None; b.close(); os.replace(tmp, out or path)
+    print('lighter to draw: %d pieces -> %d' % n); return n
 
 
 if __name__ == '__main__': lighten(*sys.argv[1:3])

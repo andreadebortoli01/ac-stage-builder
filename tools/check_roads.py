@@ -8,6 +8,8 @@ usage: python tools/check_roads.py <id>   -> build/tracks/<id>_roads_report.txt
 - a passage under the road that is only a closed mouth is not driven; one that is open is
 - junctions: every roundabout and the 40 widest junctions over their whole width: grass, holes, walls and posts on the asphalt, steps
 - step: the height jumps by more than 3 cm within 5 cm (the slope taken out): what a wheel feels as a kerb
+- twisted roads: pieces of asphalt steeper than 45 %, side roads that lean sideways by more than 15 %, ends that hang in the air (more than 40 cm
+  over whatever comes 60 cm further on)
 - sharp crest / dip: the slope changes by more than 10 % within 50 cm (not a step; steep village lanes have them)
 - open world ("zone" in <id>_centerline.npz): every road of the square is driven, up to 15 m from its edge
 """
@@ -17,6 +19,7 @@ import kn5
 from rays import Rays
 from paths import WORK as ROOT, metres_per_degree
 from scipy.spatial import cKDTree
+from scipy.sparse.csgraph import connected_components
 
 DS = 0.5; STEP_H = 0.05; RANGE = 200.0; EDGE = 15.0
 ROADS = ('motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'service', 'living_street', 'track',
@@ -118,6 +121,33 @@ def junctions(osm, xz, own, inside, R, WT, built, C, d, HW, bad):
     nr = sum(j[2] > 0 for j in J); return ['junctions over their whole width: %d roundabouts and %d junctions, %d with something on the asphalt' % (nr, len(J) - nr, len(out))] + out
 
 
+def twisted(T, K, R, built, inside):
+    """-> (lines of the report, list of faults) for asphalt that is rolled over or lifted"""
+    A = T[K < 2]; n = np.cross(A[:, 1] - A[:, 0], A[:, 2] - A[:, 0]); s = np.hypot(n[:, 0], n[:, 2]) / np.maximum(np.abs(n[:, 1]), 1e-9); m = (s > 0.45) & (np.linalg.norm(n, axis=1) > 0.3)
+    c, s = A[m].mean(1), s[m]; ok = inside(c[:, [0, 2]]) if len(c) else np.zeros(0, bool); c, s = c[ok], s[ok]; F = []
+
+    def places(P, v, what, unit):
+        g = connected_components(cKDTree(P).sparse_distance_matrix(cKDTree(P), 8.0))[1] if len(P) else np.zeros(0, int)
+        for k in range(g.max() + 1 if len(g) else 0): j = np.where(g == k)[0]; w = j[np.argmax(v[j])]; F.append((what, float(v[w]), P[w], '%d %s' % (len(j), unit)))
+        return g.max() + 1 if len(g) else 0
+    a = places(c[:, [0, 2]], s, 'steep asphalt', 'pieces'); q_, x_, e_, d_ = [], [], [], []
+    for r in built:
+        if 'yl' not in r: continue
+        q, yl, yr, wl, wr = (np.array(r[k], float) for k in ('q', 'yl', 'yr', 'wl', 'wr')); q_.append(q); x_.append(np.abs(yl - yr) / np.maximum(wl + wr, 1.0))
+        if r['bridge']: continue
+        for i, j in ((0, 1), (-1, -2)):
+            t = q[i] - q[j]; t = t / (np.linalg.norm(t) + 1e-9); lf = np.array([t[1], -t[0]]); w = 0.7 * min(wl[i], wr[i]); y0 = (yl[i] + yr[i]) / 2
+            p = np.array([q[i] + t * 0.6 + lf * o for o in (-w, 0.0, w)]); r_, _, y = R.hits(p[:, 0], p[:, 1]); e_.append(q[i])
+            d_.append(max(y0 - max((z for z in y[r_ == k] if z < y0 + 0.4), default=y0) for k in range(3)))
+    b = h_ = 0
+    if q_:
+        q_, x_, e_, d_ = np.concatenate(q_), np.concatenate(x_), np.array(e_), np.array(d_); k = (x_ > 0.15) & inside(q_); b = places(q_[k], x_[k], 'leans sideways', 'cross-sections'); k = (d_ > 0.4) & inside(e_); h_ = places(e_[k], d_[k], 'end in the air', 'ends')
+    out = ['twisted roads: %d places with asphalt steeper than 45%% (%d pieces), %s' % (a, len(c), '%d that lean sideways by more than 15%%, %d ends in the air' % (b, h_) if len(q_) else 'built before the heights of the edges were saved: lean and ends not checked')]
+    for w, v, p, u in [f for w_ in ('steep asphalt', 'leans sideways', 'end in the air') for f in sorted((f for f in F if f[0] == w_), key=lambda f: -f[1])[:6]]:
+        out.append('  %-15s %s  (%.0f, %.0f)  %s' % (w, '%.2f m' % v if w == 'end in the air' else '%.0f%%' % (100 * v), p[0], p[1], u))
+    return out, F
+
+
 def main(sid, tris=None, course_edges=None):
     """tris: (triangles, kinds) to check instead of the .kn5 (quick tests of the builder)"""
     TR = os.path.join(ROOT, 'build', 'tracks'); d = np.load(os.path.join(TR, sid + '_centerline.npz'))
@@ -127,6 +157,10 @@ def main(sid, tris=None, course_edges=None):
     else: inside = lambda q: kd.query(q)[0] < RANGE
     D = os.path.join(ROOT, 'data', 'stages', sid)
     la0, lo0 = json.load(open(os.path.join(D, 'meta.json')))['origin']; osm = json.load(open(os.path.join(D, 'osm_all.json')))
+    if os.path.exists(os.path.join(D, 'osm_access.json')):          # the small roads added from the regional map
+        import access; N_ = {int(k): v for k, v in osm['nodes'].items()}
+        with open(os.path.join(D, 'osm_access.json'), encoding='utf8') as f: access.merge(N_, osm['ways'], json.load(f))
+        osm['nodes'] = {str(k): v for k, v in N_.items()}
     mx, my = metres_per_degree(la0)
     xz = {n: ((v[1] - lo0) * mx, -(v[0] - la0) * my) for n, v in osm['nodes'].items()}
     if course_edges is None:             # the stage itself is driven on its own (it is smoother than the OSM line in the hairpins)
@@ -223,7 +257,7 @@ def main(sid, tris=None, course_edges=None):
         lanes, mid, lat = ([(l_[a:b], nm) for l_, nm in g for a, b in runs(inside(l_)) if b - a > 2] for g in (lanes, mid, lat)); pick = touched(np.concatenate([l_ + d_ for l_, _ in lanes + mid + lat for d_ in ([0, 0], [3.5, 3.5], [-3.5, 3.5], [3.5, -3.5], [-3.5, -3.5])]))
     mid, lat = ([(onto(l_), nm) for l_, nm in g] for g in (mid, lat)); T = []; K = []; names = ['ROAD', 'DIRT', 'other']; WT = []
     if tris is not None: T, K = [tris[0]], [tris[1]]
-    for n in walk(kn5.read(os.path.join(TR, sid, sid + '.kn5'), with_geo=True)['root']) if tris is None else ():
+    for n in walk(kn5.read(os.path.join(TR, sid, sid + '.kn5'), with_geo='map')['root']) if tris is None else ():
         m = re.match(r'^\d+([A-Z]+)', n['name'])
         if 'v' in n and m and m.group(1) == 'WALL': WT.append(n['v'][:, :3][n['idx'].reshape(-1, 3)].astype(float))
         if 'v' not in n or not m or m.group(1) == 'WALL' or 'AIFIX' in n['name']: continue          # the invisible patches would hide a real gap
@@ -235,6 +269,7 @@ def main(sid, tris=None, course_edges=None):
     tot = drive(lanes, 'course'); r1 = drive(mid, 'side roads, middle'); r2 = drive(lat, 'side roads, +-0.8 m')
     if shifted[0]: out.append('  %.0f m followed on the built road, more than 50 cm beside the OSM line' % shifted[0])
     out += junctions(osm, xz, own, inside, R, WT, built, C, d, HW, tot_bad := [])
+    tw, faults = twisted(R.T, R.kind, R, B, inside); out += tw
     if corner[0]: out.append('  %d more changes of slope where the OSM line itself turns by more than 25 degrees within 2 m' % corner[0])
     for _, v, p, nm in sorted(crests, key=lambda b: -b[1])[:8]: out.append('  slope changes by %.0f%% within 50 cm  (%.0f, %.0f)  %s' % (v, p[0], p[1], nm))
     for what in sorted(set(b[0] for b in bad)):
@@ -242,7 +277,7 @@ def main(sid, tris=None, course_edges=None):
             i = kd.query(p)[1]; out.append('  %-32s km %5.2f, %3.0f m away  %.2f m  (%.0f, %.0f)  %s' % (what, (S[i] - S0) / 1000, np.linalg.norm(C[i] - p), v, p[0], p[1], nm))
     n = sum(tot) + sum(r1) + sum(r2) + len(tot_bad); out.append('OK: roads are continuous' if n == 0 else 'points to check: %d' % n)
     open(os.path.join(TR, sid + '_roads_report.txt'), 'w', encoding='utf8').write('\n'.join(out) + '\n'); print('\n'.join(out))
-    json.dump([(b[0], round(float(b[1]), 3), [round(float(c), 2) for c in b[2]], b[3]) for b in bad + crests], open(os.path.join(TR, sid + '_roads_points.json'), 'w'))
+    json.dump([(b[0], round(float(b[1]), 3), [round(float(c), 2) for c in b[2]], b[3]) for b in bad + crests + faults], open(os.path.join(TR, sid + '_roads_points.json'), 'w'))
 
 
 if __name__ == '__main__': main(sys.argv[1])

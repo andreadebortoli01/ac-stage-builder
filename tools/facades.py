@@ -360,7 +360,23 @@ _HOME = ('house', 'detached', 'residential', 'semidetached_house', 'terrace', 'f
 _WORK = re.compile(r"officin|capannon|magazz|autofficin|carrozz|falegnam|segher|fornac|industri|\bs\.?r\.?l\b|\bs\.?p\.?a\b|\bs\.?n\.?c\b|consorzio agrario|depositi?\b|warehouse|factory|werkstatt|lagerhalle|usine|entrep.t|workshop|mobilific|cantiere", re.I); _GYM = re.compile(r'palestr|palazzetto|^pala[a-z]+$|gymnas|sporthalle', re.I)
 
 
-def uses(B, lands):
+def official(B, reg):
+    """use of the buildings B = {id: outline} in the regional map, reg = [(code of the use, outline)]: that of the outline each one shares most ground with"""
+    from matplotlib.path import Path
+    from scipy.spatial import cKDTree
+    if not reg: return {}
+    T = cKDTree([p.mean(0) for _, p in reg]); R = [np.hypot(*(p - p.mean(0)).T).max() for _, p in reg]; far = max(R); out = {}
+    for k, P in B.items():
+        a, b = P.min(0), P.max(0); g = np.stack(np.meshgrid(*[np.linspace(a[i], b[i], 9)[1:-1] for i in (0, 1)]), -1).reshape(-1, 2); g = g[Path(P).contains_points(g)]; c = P.mean(0); n = {}
+        if not len(g): continue
+        for j in T.query_ball_point(c, min(far, 150.0) + 5):
+            if np.hypot(*(T.data[j] - c)) < R[j] + np.hypot(*(P - c).T).max():
+                h = int(Path(reg[j][1]).contains_points(g).sum()); n[reg[j][0]] = n.get(reg[j][0], 0) + h
+        if n and max(n.values()) > 0.4 * len(g): out[k] = max(n, key=n.get)[:2]
+    return out
+
+
+def uses(B, lands, known={}):
     """family of every building, from what the map says about it, the land it is on, its neighbours, its size and shape.
     B = {id: (tags, outline x z)}, lands = [(landuse, outline)]. Returns {id: (family 'house'|'flat'|'ware'|'open', row of the warehouse cells, why)};
     family 'farm' = a house with a barn at one end, 'box' = garage or store of a house, in masonry"""
@@ -396,6 +412,10 @@ def uses(B, lands):
         elif a > 330: o = ('house', 0, 'terraced houses') if w < 13.5 else ('flat', 0, 'big, among houses')
         elif a < 32 and nh: o = 'box', 0, 'small, among houses'
         else: o = 'house', 0, 'plain'
+        u = known.get(k)                     # the regional map knows (01 homes, 08 industry, 09 farming): it corrects what was guessed from the size or from a generic tag
+        if u == '01' and o[0] in ('ware', 'farm') and o[2] not in ('silo', 'sports hall') and not (b in _SHED and a > 600): o = ('box' if a < 32 and nh else 'flat' if a > 330 and w >= 13.5 else 'house'), 0, 'homes in the regional map'
+        elif u == '08' and o[0] in ('house', 'flat') and b == 'yes' and a > 350 and w > 11 and lv < 3 and o[2] != 'name or trade': o = 'ware', -1, 'industry in the regional map'
+        elif u == '09' and o[0] == 'flat' and b == 'yes' and o[2] != 'name or trade': o = ('farm', 0, 'farm in the regional map') if w < 17 else ('ware', 2, 'farm in the regional map')
         out[k] = o[0], (0 if hash_(k) % 5 < 2 else 1) if o[1] < 0 else o[1], o[2]
     return out
 

@@ -7,7 +7,7 @@ import numpy as np, requests
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
-UA = {'User-Agent': 'ACStageBuilder/1.3.0'}          # the services ask for a name of its own
+UA = {'User-Agent': 'ACStageBuilder/1.4.0'}          # the services ask for a name of its own
 
 
 _NET = threading.local()
@@ -20,7 +20,11 @@ def net_get(url, **kw):
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
         s_ = _NET.s = requests.Session(); s_.mount('https://', HTTPAdapter(max_retries=Retry(total=5, connect=5, read=5, backoff_factor=1.5, status_forcelist=(429, 500, 502, 503, 504), raise_on_status=False)))
-    return s_.get(url, **kw)
+    for k in range(4):                    # (the retries above do not cover an answer cut off half way)
+        try: return s_.get(url, **kw)
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+            if k == 3: raise
+            time.sleep(3 * (k + 1))
 
 
 def bbox_of(cfg, margin_m):
@@ -120,6 +124,47 @@ def fetch_osm_parking(D, bb):
     el = [e for e in el if e['type'] == 'way' and e.get('geometry')]; nodes = {str(n): (g['lat'], g['lon']) for e in el for n, g in zip(e['nodes'], e['geometry']) if g}
     with open(out, 'w', encoding='utf8') as f: json.dump({'nodes': nodes, 'ways': {str(e['id']): {'nodes': e['nodes'], 'tags': e.get('tags', {})} for e in el}}, f)
     print('osm parking: %d areas' % len(el))
+
+
+VENETO = (44.79, 46.69, 10.62, 13.11)
+
+
+def fetch_uses(D, bb):
+    """uses.json: what every building is used for, from the regional map (Veneto only: "Edifici del Veneto", IODL 2.0). OpenStreetMap often says
+    just "yes", and a big block of flats is then easily taken for a shed. [[use, [lon, lat, lon, lat ...]], ...]"""
+    out = os.path.join(D, 'uses.json')
+    if os.path.exists(out): print('building uses: cached'); return
+    if bb[1] < VENETO[0] or bb[0] > VENETO[1] or bb[3] < VENETO[2] or bb[2] > VENETO[3]: return
+    from concurrent.futures import ThreadPoolExecutor
+    n, m = (max(1, math.ceil((bb[i + 1] - bb[i]) / 0.02)) for i in (0, 2)); seen = {}
+    def piece(q):
+        i, j = q; la = [bb[0] + (bb[1] - bb[0]) * (i + k) / n for k in (0, 1)]; lo = [bb[2] + (bb[3] - bb[2]) * (j + k) / m for k in (0, 1)]
+        r = net_get('https://idt2-geoserver.regione.veneto.it/geoserver/ows', params=dict(service='WFS', version='2.0.0', request='GetFeature', outputFormat='application/json', srsName='EPSG:4326', typeNames='rv:edifici_veneto_feb2022',
+                    count=20000, bbox='%.5f,%.5f,%.5f,%.5f,urn:ogc:def:crs:EPSG::4326' % (la[0], lo[0], la[1], lo[1])), headers=UA, timeout=180)
+        r.raise_for_status(); return r.json()['features']
+    try:
+        with ThreadPoolExecutor(3) as ex:
+            for F in ex.map(piece, [(i, j) for i in range(n) for j in range(m)]):
+                for f in F: seen[f['properties']['classid']] = f
+    except (requests.RequestException, ValueError, KeyError) as e: print('building uses: the regional map does not answer (%s); going on without it' % str(e)[:80]); return
+    L = [[f['properties'].get('edi_uso') or '', [round(v, 6) for c in g[0] for v in c[:2]]] for f in seen.values() if f.get('geometry') for g in f['geometry']['coordinates']]
+    with open(out, 'w', encoding='utf8') as f: json.dump(L, f)
+    print('building uses: %d buildings in the regional map' % len(L))
+
+
+def fetch_laser(D, cfg):
+    """lidar.npz: heights at 1 m from a laser survey, where there is one (see lidar.py)"""
+    import lidar
+    try: lidar.fetch(D, cfg, os.path.join(ROOT, 'data', 'lidar_trento'), net_get, UA)
+    except (requests.RequestException, ValueError, KeyError, OSError, IndexError, TypeError, AssertionError) as e: print('laser heights: the province does not answer (%s); going on with the 10 m model' % str(e)[:80])
+
+
+def fetch_access(D, bb):
+    """osm_access.json: farm tracks and drives that OSM does not have (Veneto only, see access.py)"""
+    if bb[1] < VENETO[0] or bb[0] > VENETO[1] or bb[3] < VENETO[2] or bb[2] > VENETO[3]: return
+    import access
+    try: access.fetch(D, bb, os.path.join(ROOT, 'data', 'ctr_veneto'), net_get, UA)
+    except (requests.RequestException, ValueError, KeyError, OSError, IndexError, TypeError) as e: print('small roads: the regional map does not answer (%s); going on without them' % str(e)[:80])
 
 
 def fetch_tinitaly(D, bb):
@@ -330,7 +375,8 @@ def main(cfg_path):
             for j in [ex.submit(f, *a) for f, *a in jobs]: j.result()
     together((fetch_osm, D, meta['dem_bbox']), (fetch_tinitaly, D, meta['dem_bbox']), (fetch_far, D, meta['origin']),
              *([(fetch_canopy, D, meta['dem_bbox'])] if cfg.get('type') != 'ice' else []))
-    if cfg.get('type') != 'ice': fetch_osm_extra(D, meta['dem_bbox']); fetch_osm_parking(D, meta['dem_bbox'])
+    if cfg.get('type') != 'ice': fetch_osm_extra(D, meta['dem_bbox']); fetch_osm_parking(D, meta['dem_bbox']); fetch_uses(D, meta['dem_bbox']); fetch_access(D, meta['dem_bbox'])
+    if cfg.get('type') != 'ice': fetch_laser(D, cfg)
     fetch_s2(D)
     if cfg.get('type') != 'ice': fetch_far_photo(D)
     print('data ready ->', D)

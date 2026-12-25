@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT, APP, py_cmd, find_ac, save_config, first_run, foreign_track
-import window, race
+import window, race, scene3d, share
 from functools import lru_cache
 from stage_data import UA, overpass
 first_run()
@@ -95,6 +95,8 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
   <div class="tp m-free" id="tp" hidden></div>
   <div class="m-zone"><span class="f" id="szl">Lato della zona</span><div class="seg" id="sizes" role="radiogroup" aria-labelledby="szl"></div></div>
   <div class="row"><button class="m-free" onclick="undo()">Annulla</button><button onclick="clearAll()">Ricomincia</button><button class="m-free" onclick="$('gj').click()" title="Linea = percorso, punti = tappe, area = zona">Importa GeoJSON</button><input type="file" id="gj" accept=".geojson,.json,application/geo+json" hidden onchange="importGeo(this)"></div>
+  <div class="row m-free"><button type="button" id="pv3" onclick="pv.open()">Anteprima 3D</button></div>
+  <div class="row m-free"><button type="button" onclick="codeOut()" title="Un testo breve da mandare a chi vuoi: contiene percorso, nome e allestimento">Copia codice</button><button type="button" onclick="codeBox(false,'')" title="Carica la pista di un codice ricevuto">Incolla codice</button></div>
   <p class="hint" id="gjinfo" role="status" hidden></p>
   <div class="stats m-stage" id="stS" hidden><div class="stat"><b id="sLen">&ndash;</b><span>lunghezza</span></div><div class="stat"><b id="sGain">&ndash;</b><span>dislivello</span></div><div class="stat"><b id="sMax">&ndash;</b><span>pendenza max</span></div></div>
   <div class="stats m-zone"><div class="stat"><b id="zSide">&ndash;</b><span>lato</span></div><div class="stat"><b id="zArea">&ndash;</b><span>area</span></div></div>
@@ -133,7 +135,7 @@ HTML = r'''<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Cre
  </section>
  <footer>&copy; 2026 Andrea De Bortoli &middot; <a href="https://github.com/andreadebortoli01" target="_blank" rel="noopener">github.com/andreadebortoli01</a><br>Strade &copy; OpenStreetMap contributors &middot; quote TINITALY, INGV<br><button type="button" onclick="window.open('/manuale.html')">Manuale</button> <button type="button" onclick="$('cred').showModal()">Crediti e licenze</button></footer>
 </main>
-<dialog id="cred" aria-labelledby="credt"><div class="ch"><h2 id="credt">Crediti e licenze</h2><button type="button" onclick="$('cred').close()">Chiudi</button></div><div class="cb"><h3>Programma</h3><dl><div><dt>AC Stage Builder</dt><dd>&copy; 2026 Andrea De Bortoli. Tutti i diritti riservati.<br><a href="https://github.com/andreadebortoli01/ac-stage-builder" target="_blank" rel="noopener">github.com/andreadebortoli01/ac-stage-builder</a></dd></div></dl><h3>Dati delle piste</h3><dl><div><dt>OpenStreetMap</dt><dd>Strade, edifici, boschi e arredi. &copy; OpenStreetMap contributors, ODbL<br><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">www.openstreetmap.org/copyright</a></dd></div><div><dt>TINITALY/01</dt><dd>Quote del terreno a 10 m. INGV, CC BY 4.0<br><a href="https://tinitaly.pi.ingv.it" target="_blank" rel="noopener">tinitaly.pi.ingv.it</a></dd></div><div><dt>Copernicus DEM GLO-30</dt><dd>Montagne. &copy; DLR e.V. 2010-2014 and &copy; Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved<br><a href="https://dataspace.copernicus.eu" target="_blank" rel="noopener">dataspace.copernicus.eu</a></dd></div><div><dt>Sentinel-2 cloudless</dt><dd>Foto satellitari delle piste e della mappa. EOX IT Services GmbH, contiene dati Copernicus Sentinel modificati, CC BY-NC-SA 4.0: solo uso non commerciale<br><a href="https://s2maps.eu" target="_blank" rel="noopener">s2maps.eu</a></dd></div><div><dt>Canopy Height Maps v2</dt><dd>Altezza degli alberi. Meta e World Resources Institute, CC BY 4.0<br><a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/" target="_blank" rel="noopener">registry.opendata.aws/dataforgood-fb-forestsv2</a></dd></div><div><dt>ambientCG</dt><dd>Asfalto, erba, terra, ghiaia e roccia, CC0<br><a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></dd></div></dl><h3>Mappa e ricerca</h3><dl><div><dt>Leaflet</dt><dd>Mappa interattiva, BSD 2-Clause<br><a href="https://leafletjs.com" target="_blank" rel="noopener">leafletjs.com</a></dd></div><div><dt>OpenTopoMap</dt><dd>Vista topografica, CC-BY-SA; dati OpenStreetMap e SRTM<br><a href="https://opentopomap.org" target="_blank" rel="noopener">opentopomap.org</a></dd></div><div><dt>Nominatim</dt><dd>Ricerca delle localit&agrave;, dati OpenStreetMap (ODbL)<br><a href="https://nominatim.org" target="_blank" rel="noopener">nominatim.org</a></dd></div><div><dt>Overpass API</dt><dd>Scarica i dati OpenStreetMap delle piste (ODbL)<br><a href="https://overpass-api.de" target="_blank" rel="noopener">overpass-api.de</a></dd></div><div><dt>OSRM</dt><dd>Calcolo del percorso, dati OpenStreetMap (ODbL)<br><a href="https://project-osrm.org" target="_blank" rel="noopener">project-osrm.org</a></dd></div><div><dt>Open Topo Data</dt><dd>Quote dell&#39;anteprima, dal modello EU-DEM: &copy; European Union, Copernicus Land Monitoring Service, European Environment Agency (EEA)<br><a href="https://www.opentopodata.org" target="_blank" rel="noopener">www.opentopodata.org</a></dd></div></dl><h3>Il gioco e la sua comunit&agrave;</h3><dl><div><dt>Assetto Corsa</dt><dd>Grazie a Kunos Simulazioni per il gioco e per averlo aperto alle mod</dd></div><div><dt>Custom Shaders Patch e Content Manager</dt><dd>Grazie a Ilja Jusupov (x4fab). Sono progetti separati, non inclusi qui: le piste portano solo una configurazione per CSP<br><a href="https://acstuff.club/patch/" target="_blank" rel="noopener">acstuff.club/patch</a></dd></div></dl><h3>Software e carattere</h3><dl><div><dt>Python e librerie</dt><dd>NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD o simili); Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle (MIT o simili); Requests (Apache 2.0)</dd></div><div><dt>Archivo</dt><dd>Carattere. The Archivo Project Authors, SIL Open Font License 1.1<br><a href="https://github.com/Omnibus-Type/Archivo" target="_blank" rel="noopener">github.com/Omnibus-Type/Archivo</a></dd></div><div><dt>OpenLaps</dt><dd>Formato della linea AI e idee per la configurazione CSP, MIT<br><a href="https://github.com/theopenlaps/openlaps" target="_blank" rel="noopener">github.com/theopenlaps/openlaps</a></dd></div><div><dt>AssettoMapper</dt><dd>Note sul comportamento di AC e CSP<br><a href="https://github.com/draulpozas/assettomapper" target="_blank" rel="noopener">github.com/draulpozas/assettomapper</a></dd></div></dl><p>Le piste contengono foto satellitari CC BY-NC-SA: puoi condividerle, non venderle, con il file ATTRIBUTION.txt e la stessa licenza per quelle immagini. I testi completi delle licenze sono in THIRD_PARTY_LICENSES.txt, nella cartella del programma installato. Assetto Corsa &egrave; un marchio di Kunos Simulazioni: questo progetto &egrave; indipendente e non contiene suoi materiali.</p><p><a href="https://andreadebortoli01.github.io/ac-stage-builder/it/privacy.html" target="_blank" rel="noopener">Privacy, sicurezza e condizioni</a></p></div></dialog>
+<dialog id="cred" aria-labelledby="credt"><div class="ch"><h2 id="credt">Crediti e licenze</h2><button type="button" onclick="$('cred').close()">Chiudi</button></div><div class="cb"><h3>Programma</h3><dl><div><dt>AC Stage Builder</dt><dd>&copy; 2026 Andrea De Bortoli. Tutti i diritti riservati.<br><a href="https://github.com/andreadebortoli01/ac-stage-builder" target="_blank" rel="noopener">github.com/andreadebortoli01/ac-stage-builder</a></dd></div></dl><h3>Dati delle piste</h3><dl><div><dt>OpenStreetMap</dt><dd>Strade, edifici, boschi e arredi. &copy; OpenStreetMap contributors, ODbL<br><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">www.openstreetmap.org/copyright</a></dd></div><div><dt>TINITALY/01</dt><dd>Quote del terreno a 10 m. INGV, CC BY 4.0<br><a href="https://tinitaly.pi.ingv.it" target="_blank" rel="noopener">tinitaly.pi.ingv.it</a></dd></div><div><dt>Regione del Veneto</dt><dd>Solo in Veneto: uso degli edifici e stradine di accesso. L.R. n. 28/76, Formazione della Carta Tecnica Regionale, IODL 2.0<br><a href="https://idt2.regione.veneto.it" target="_blank" rel="noopener">idt2.regione.veneto.it</a></dd></div><div><dt>LiDAR DTM PAT 2014/2018</dt><dd>Solo in Trentino: quote del terreno a 1 m. Provincia autonoma di Trento - Servizio Geologico, CC BY 4.0<br><a href="https://siat.provincia.tn.it/stem/" target="_blank" rel="noopener">siat.provincia.tn.it/stem</a></dd></div><div><dt>Copernicus DEM GLO-30</dt><dd>Montagne. &copy; DLR e.V. 2010-2014 and &copy; Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved<br><a href="https://dataspace.copernicus.eu" target="_blank" rel="noopener">dataspace.copernicus.eu</a></dd></div><div><dt>Sentinel-2 cloudless</dt><dd>Foto satellitari delle piste e della mappa. EOX IT Services GmbH, contiene dati Copernicus Sentinel modificati, CC BY-NC-SA 4.0: solo uso non commerciale<br><a href="https://s2maps.eu" target="_blank" rel="noopener">s2maps.eu</a></dd></div><div><dt>Canopy Height Maps v2</dt><dd>Altezza degli alberi. Meta e World Resources Institute, CC BY 4.0<br><a href="https://registry.opendata.aws/dataforgood-fb-forestsv2/" target="_blank" rel="noopener">registry.opendata.aws/dataforgood-fb-forestsv2</a></dd></div><div><dt>ambientCG</dt><dd>Asfalto, erba, terra, ghiaia e roccia, CC0<br><a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></dd></div></dl><h3>Mappa e ricerca</h3><dl><div><dt>Leaflet</dt><dd>Mappa interattiva, BSD 2-Clause<br><a href="https://leafletjs.com" target="_blank" rel="noopener">leafletjs.com</a></dd></div><div><dt>OpenTopoMap</dt><dd>Vista topografica, CC-BY-SA; dati OpenStreetMap e SRTM<br><a href="https://opentopomap.org" target="_blank" rel="noopener">opentopomap.org</a></dd></div><div><dt>Nominatim</dt><dd>Ricerca delle localit&agrave;, dati OpenStreetMap (ODbL)<br><a href="https://nominatim.org" target="_blank" rel="noopener">nominatim.org</a></dd></div><div><dt>Overpass API</dt><dd>Scarica i dati OpenStreetMap delle piste (ODbL)<br><a href="https://overpass-api.de" target="_blank" rel="noopener">overpass-api.de</a></dd></div><div><dt>OSRM</dt><dd>Calcolo del percorso, dati OpenStreetMap (ODbL)<br><a href="https://project-osrm.org" target="_blank" rel="noopener">project-osrm.org</a></dd></div><div><dt>Open Topo Data</dt><dd>Quote dell&#39;anteprima, dal modello EU-DEM: &copy; European Union, Copernicus Land Monitoring Service, European Environment Agency (EEA)<br><a href="https://www.opentopodata.org" target="_blank" rel="noopener">www.opentopodata.org</a></dd></div></dl><h3>Il gioco e la sua comunit&agrave;</h3><dl><div><dt>Assetto Corsa</dt><dd>Grazie a Kunos Simulazioni per il gioco e per averlo aperto alle mod</dd></div><div><dt>Custom Shaders Patch e Content Manager</dt><dd>Grazie a Ilja Jusupov (x4fab). Sono progetti separati, non inclusi qui: le piste portano solo una configurazione per CSP<br><a href="https://acstuff.club/patch/" target="_blank" rel="noopener">acstuff.club/patch</a></dd></div></dl><h3>Software e carattere</h3><dl><div><dt>Python e librerie</dt><dd>NumPy, SciPy, Matplotlib, tifffile, imagecodecs, pywebview (BSD o simili); Pillow, pyproj, ModernGL, glcontext, pythonnet, Bottle (MIT o simili); Requests (Apache 2.0)</dd></div><div><dt>Archivo</dt><dd>Carattere. The Archivo Project Authors, SIL Open Font License 1.1<br><a href="https://github.com/Omnibus-Type/Archivo" target="_blank" rel="noopener">github.com/Omnibus-Type/Archivo</a></dd></div><div><dt>OpenLaps</dt><dd>Formato della linea AI e idee per la configurazione CSP, MIT<br><a href="https://github.com/theopenlaps/openlaps" target="_blank" rel="noopener">github.com/theopenlaps/openlaps</a></dd></div><div><dt>AssettoMapper</dt><dd>Note sul comportamento di AC e CSP<br><a href="https://github.com/draulpozas/assettomapper" target="_blank" rel="noopener">github.com/draulpozas/assettomapper</a></dd></div></dl><p>Le piste contengono foto satellitari CC BY-NC-SA: puoi condividerle, non venderle, con il file ATTRIBUTION.txt e la stessa licenza per quelle immagini. I testi completi delle licenze sono in THIRD_PARTY_LICENSES.txt, nella cartella del programma installato. Assetto Corsa &egrave; un marchio di Kunos Simulazioni: questo progetto &egrave; indipendente e non contiene suoi materiali.</p><p><a href="https://andreadebortoli01.github.io/ac-stage-builder/it/privacy.html" target="_blank" rel="noopener">Privacy, sicurezza e condizioni</a></p></div></dialog>
 <div id="mapbox"><div id="map"></div><div id="tip" aria-live="polite"></div></div>
 <script>
 const EV=__EVENT__, ZONE_KM=__ZONE_KM__;      // sides offered for a zone, from the server
@@ -203,7 +205,7 @@ function drawStops(){
 }
 function square(p){ const a=S.size/2/110574, o=S.size/2/(111320*Math.cos(p[0]*Math.PI/180)); return L.latLngBounds([p[0]-a,p[1]-o],[p[0]+a,p[1]+o]); }
 function redraw(){
-  const my=++seq; S.line=null; clearTimeout(descTimer); clearTimeout(profTimer); layer.clearLayers(); say(''); $('gjinfo').hidden=true; const P=S.pts;
+  const my=++seq; S.line=null; S.prof=null; S.wait=false; clearTimeout(descTimer); clearTimeout(profTimer); layer.clearLayers(); say(''); $('gjinfo').hidden=true; const P=S.pts;
   S.tip={stage:['Fai clic sulla strada da cui parte la prova',"Ora fai clic sull'arrivo"][P.length],zone:P.length?(S.add=='stop'?'Fai clic sulle strade del giro, una tappa dopo l\u2019altra':''):"Fai clic dove deve partire l'auto"}[mode]||''; showTip();
   if(mode=='stage'){
     stopPins(); route(my);
@@ -283,13 +285,14 @@ $('sizes').addEventListener('change',e=>{ const v=+e.target.value; change(()=>{S
 function setStats(l,g,m){ $('stS').hidden=S.pts.length<2; $('sLen').textContent=l; $('sGain').textContent=g; $('sMax').textContent=m; }
 async function route(my){
   $('prof').hidden=true; const P=stops(), z=mode=='zone'; if(P.length<2){ setStats('\u2013','\u2013','\u2013'); return; }
-  setStats('...','...','...');
+  setStats('...','...','...'); const st=S; st.wait=true;
   try{
     const r=await api('/api/route?c='+encodeURIComponent(P.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';'))); if(my!==seq) return;
     const g=r.routes[0], geom=g.geometry.coordinates.map(x=>[x[1],x[0]]);
     L.polyline(geom,{color:'#15181b',weight:9,interactive:false}).addTo(layer); L.polyline(geom,{color:'#ffd21e',weight:5,interactive:false}).addTo(layer); S.line={geom,legs:g.legs.map(l=>l.distance),names:r.waypoints.map(w=>w.name),cross:g.legs.flatMap(l=>(l.steps||[]).flatMap(t=>t.intersections.filter(x=>x.bearings.length>2).map(x=>[x.location[1],x.location[0]])))}; drawStops(); drawEv(); if(S.ref&&S.ref.length>1) compare(geom); if(z) return; setStats(num(g.distance/1000,2)+' km','...','...');
     describe(my,1200,geom[Math.floor(geom.length/2)]); profTimer=setTimeout(()=>profile(my,geom),900);
   }catch(e){ if(my===seq){ setStats('\u2013','\u2013','\u2013'); say('Percorso non trovato: sposta i punti su una strada, o riprova tra poco.'); } }
+  finally{ if(my===seq) st.wait=false; }
 }
 async function profile(my,geom){
   // ~120 samples along the route
@@ -297,7 +300,7 @@ async function profile(my,geom){
   const n=120, tot=cum[cum.length-1], sm=[], len=num(tot/1000,2)+' km'; if(tot<1) return setStats(len,'\u2013','\u2013');
   for(let k=0;k<n;k++){const d=tot*k/(n-1); let i=cum.findIndex(v=>v>=d); if(i<0)i=cum.length-1; if(i<1)i=1; const t=(d-cum[i-1])/Math.max(cum[i]-cum[i-1],1e-6);
     sm.push([geom[i-1][0]+(geom[i][0]-geom[i-1][0])*t, geom[i-1][1]+(geom[i][1]-geom[i-1][1])*t]);}
-  let h=null; try{ h=(await api('/api/elev',sm)).h; }catch(e){} if(my!==seq) return; if(!h) return setStats(len,'\u2013','\u2013');
+  let h=null; try{ h=(await api('/api/elev',sm)).h; }catch(e){} if(my!==seq) return; S.prof=h; if(!h) return setStats(len,'\u2013','\u2013');
   const mn=Math.min(...h), mx=Math.max(...h), step=tot/(n-1);
   let gain=0,gmax=0; for(let i=1;i<n;i++){const dh=h[i]-h[i-1]; if(dh>0)gain+=dh; if(i>2){const g=Math.abs((h[i]-h[i-3])/(3*step))*100; gmax=Math.max(gmax,g);}}
   setStats(len,'+'+num(gain)+' m',num(gmax)+' %');
@@ -362,14 +365,16 @@ function progress(log,zone){
   $('phases').innerHTML=PH.map((x,i)=>`<div class="ph ${done[i]?'ok':(i==cur||i<DATA?'on':'')}"><i></i>${name(i)}</div>`).join('');
   $('barf').style.width=Math.max(p,2)+'%'; $('phase').textContent=cur>=0?name(cur):'Fatto';
 }
+function request(){      // what the page has set, for the program and for a code to share
+  const v=id=>$(id).value.trim(), b={type:mode=='fixed'?S.edit.type:(mode=='zone'?'zone':''),name:v('name'),city:v('city'),subtitle:v('sub'),points:S.pts};
+  if(mode!='fixed'){ b.event=S.ev; b.event_on=S.on; b.event_auto=S.auto; } if(mode=='zone'){ b.size_m=S.size; b.tappe=S.tappe; } if(mode=='stage') b.length=+$('len').value||null; return b; }
 async function build(){
   const v=id=>$(id).value.trim(); say('');
   if(mode=='stage'&&S.pts.length<2) return say('Metti sulla mappa almeno la partenza e l\'arrivo.');
   if(mode=='zone'&&!S.pts.length) return say('Fai clic sulla mappa per scegliere il centro della zona.');
   if(!v('name')){ $('name').focus(); return say('Manca il nome.'); }
-  const body={type:mode=='fixed'?S.edit.type:(mode=='zone'?'zone':''),name:v('name'),city:v('city'),subtitle:v('sub'),points:S.pts,edit_id:S.edit?S.edit.id:null};
-  if(mode!='fixed'){ body.event=S.ev; body.event_on=S.on; body.event_auto=S.auto; }
-  if(mode=='zone'){ body.size_m=S.size; body.tappe=S.tappe; if(S.tappe.length==1) return say('Per il giro servono almeno due tappe: aggiungine un\'altra o togli quella che c\'\u00e8.'); } if(mode=='stage') body.length=+$('len').value||null;
+  if(mode=='zone'&&S.tappe.length==1) return say('Per il giro servono almeno due tappe: aggiungine un\'altra o togli quella che c\'\u00e8.');
+  const body=request(); body.edit_id=S.edit?S.edit.id:null;
   $('go').disabled=true; let r; try{ r=await api('/api/build',body); }catch(e){ r={error:'Il programma non risponde: controlla che la sua finestra sia aperta.'}; }
   if(r.error){ $('go').disabled=false; return say(r.error); }
   attach(r.id,r.name); $('prog').scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -406,10 +411,11 @@ async function stopJob(){ if(!job||!confirm('Fermare la creazione?')) return; $(
 async function loadList(){ const r=await api('/api/stages'), g=[['Prove speciali',x=>!x.type],['Zone open world',x=>x.type=='zone'],['Altre piste',x=>x.type&&x.type!='zone']];
   $('stages').innerHTML='<option value="">&mdash; nuova &mdash;</option>'+g.map(([t,f])=>{ const l=r.filter(f); return l.length?`<optgroup label="${t}">`+l.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.type=='zone'&&x.size_m?' ('+km(x.size_m)+' km)':(x.type=='ice'?' (ghiaccio)':'')}</option>`).join('')+'</optgroup>':''; }).join('');
   $('stages').value=S.edit?S.edit.id:''; }
+const PAGE_KEYS=['id','type','name','banner','subtitle','description','city','country','year','tags','waypoints','start','finish','margin_m','length','center','size_m','tappe','event','event_on','event_auto'];      // anything else in a stage file was written by hand
 async function loadStage(id){ if(!id) return clearAll(); const c=await api('/api/stage?id='+encodeURIComponent(id)); if(!c.id) return say('Non riesco ad aprire questa pista.');
   const m=c.type=='zone'?'zone':(c.type?'fixed':'stage'), n=state[m]=blank();
   n.pts=m=='stage'?[...c.waypoints,c.finish]:[c.center||c.waypoints[0]]; n.tappe=c.tappe||[]; n.ev=(c.event||[]).filter(e=>e&&KIND[e.type]&&(e.at||e.km!==undefined)); n.on=c.event_on===undefined?!!(n.ev.length||c.event_auto):!!c.event_on; n.auto=c.event_auto===undefined?!n.ev.length:!!c.event_auto; if(c.size_m) n.size=c.size_m; n.edit={id:c.id,name:c.name,type:c.type||''};
-  n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; setMode(m); }
+  n.form={name:c.name,city:c.city||'',sub:c.subtitle||'',len:c.start?'':(c.length||'')}; n.touched={name:true,city:true,sub:true}; n.extra=Object.keys(c).some(k=>!PAGE_KEYS.includes(k)); setMode(m); }
 async function loadAc(){ const r=await api('/api/config'), ok=!!r.ac_root; $('acdir').value=r.ac_root||''; $('acst').textContent=ok?'trovata':'non trovata, scrivi qui il percorso'; $('acst').style.color=ok?'#0d5a2d':'#b51c21'; if(!ok) $('acbox').open=true; }
 async function pickAc(){ const p=await window.pywebview.api.pick_folder($('acdir').value); if(p){ $('acdir').value=p; saveAc(); } }
 const ownWindow=()=>{ $('acpick').hidden=false; }; if(window.pywebview&&window.pywebview.api) ownWindow(); else addEventListener('pywebviewready',ownWindow);      // only in the program's own window
@@ -417,9 +423,10 @@ async function saveAc(){ const r=await api('/api/config',{ac_root:$('acdir').val
 function fromLink(){      // links: #zona=lat,lon,km  or  #prova=lat,lon;lat,lon;...
   const m=decodeURIComponent(location.hash).match(/^#(zona|prova)=(.+)$/); if(!m) return; const P=m[2].split(';').map(q=>q.split(',').map(Number)); if(!P.every(p=>p.length>1&&p.every(isFinite))) return;
   const k=m[1]=='zona'?'zone':'stage', n=state[k]=blank(); n.pts=k=='zone'?[P[0].slice(0,2)]:P.map(p=>p.slice(0,2)); if(k=='zone'&&ZONE_KM.includes(P[0][2])) n.size=P[0][2]*1000; setMode(k); }
+</script>__PARTS__<script>
 show('stage'); fromLink(); window.addEventListener('hashchange',fromLink); loadAc(); loadList();
 (async()=>{ const r=await api('/api/jobs'); if(r.length) attach(r[0].id,r[0].name); })();
-</script></body></html>'''
+</script></body></html>'''.replace('__PARTS__', share.PAGE + scene3d.PAGE)
 
 def slug(s):
     s = s.lower()
@@ -744,17 +751,19 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps({'error': 'In questa cartella non c\'\u00e8 content\\tracks: scegli la cartella assettocorsa'}))
             save_config(ac_root=r_)
             return self.send(200, '{}')
-        if self.path == '/api/elev':
-            pts = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            h = []
+        if self.path in ('/api/elev', '/api/preview', '/api/code', '/api/decode'):          # checked here or in the module, nothing is written to the disk
             try:
-                for k in range(0, len(pts), 100):
-                    r = requests.get('https://api.opentopodata.org/v1/eudem25m', params={'locations': '|'.join('%.5f,%.5f' % tuple(p) for p in pts[k:k + 100])},
-                                     headers=UA, timeout=30).json()
-                    h += [x['elevation'] or 0 for x in r['results']]; time.sleep(1.05)
-                return self.send(200, json.dumps({'h': h}))
+                n = int(self.headers.get('Content-Length') or 0)
+                if not 0 < n <= 4000000: return self.send(413, json.dumps({'error': 'Richiesta troppo grande.'}))
+                d = json.loads(self.rfile.read(n).decode('utf8')); sizes = [round(k * 1000) for k in ZONE_KM]
+                if self.path == '/api/elev': out = {'h': scene3d.eudem(d)}
+                elif self.path == '/api/preview': out = scene3d.scene(d)
+                elif self.path == '/api/code': out = {'code': share.encode(d, sizes)}
+                else: out = share.decode(d.get('code') if isinstance(d, dict) else None, sizes)
+            except (share.Bad, scene3d.Bad) as e: out = {'error': str(e)}
             except Exception as e:
-                return self.send(200, json.dumps({'error': str(e)}))
+                print('%s: %r' % (self.path, e), flush=True); out = {'error': str(e) if self.path == '/api/elev' else 'Qualcosa non ha funzionato: riprova.'}
+            return self.send(200, json.dumps(out, ensure_ascii=False))
         if self.path != '/api/build': return self.send(404, '{}')
         d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         old = read_stage(d['edit_id']) if d.get('edit_id') else None

@@ -1,5 +1,5 @@
 """Minimal KN5 (Assetto Corsa model) reader / writer."""
-import struct, io
+import struct, mmap
 import numpy as np
 
 
@@ -17,7 +17,7 @@ class R:
 
 
 def read(path, with_tex=False, with_geo=False):
-    b = open(path, 'rb').read()
+    with open(path, 'rb') as f: b = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if with_geo == 'map' else f.read()          # 'map': the vertices stay on disk until they are used (files of some GB)
     r = R(b)
     assert r.raw(6) == b'sc6969'
     ver = r.i()
@@ -42,12 +42,12 @@ def read(path, with_tex=False, with_geo=False):
             n['m'] = np.array(r.f(16)).reshape(4, 4)
         elif cls == 2:
             n['shadow'] = r.u8(); r.u8(); r.u8()
-            nv = r.i(); vb = r.raw(nv * 44)
-            ni = r.i(); ib = r.raw(ni * 2)
+            nv = r.i(); vo = r.p; r.p += nv * 44
+            ni = r.i(); io_ = r.p; r.p += ni * 2
             n['mat'] = r.i(); n['layer'] = r.i(); n['lod_in'], n['lod_out'] = r.f(2); r.f(4); n['renderable'] = r.u8()
             n['nv'] = nv; n['ni'] = ni
             if with_geo:
-                n['v'] = np.frombuffer(vb, '<f4').reshape(nv, 11); n['idx'] = np.frombuffer(ib, '<u2')
+                n['v'] = np.frombuffer(b, '<f4', nv * 11, vo).reshape(nv, 11); n['idx'] = np.frombuffer(b, '<u2', ni, io_)
         elif cls == 3:
             r.u8(); r.u8(); r.u8()
             for _ in range(r.i()):
@@ -118,8 +118,11 @@ def tangents(pos, nrm, uv, idx):
 
 
 def write(path, textures, materials, root):
-    """textures: list of (name, bytes); materials: list of Material; root: Node"""
-    b = io.BytesIO()
+    """textures: list of (name, bytes); materials: list of Material; root: Node. Straight to the file: an open world does not fit twice in memory"""
+    with open(path, 'wb', 1 << 20) as b: _write(b, textures, materials, root)
+
+
+def _write(b, textures, materials, root):
     b.write(b'sc6969'); b.write(struct.pack('<i', 5))
     b.write(struct.pack('<i', len(textures)))
     for name, data in textures:
@@ -170,7 +173,6 @@ def write(path, textures, materials, root):
             b.write(struct.pack('<B', 1 if m.renderable else 0))
         for c in n.children: wn(c)
     wn(root)
-    open(path, 'wb').write(b.getvalue())
 
 
 def translate(x, y, z):

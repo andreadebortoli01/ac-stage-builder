@@ -24,7 +24,7 @@ I0, I1 = int(d['I_START']), int(d['I_FINISH'])
 kdc = cKDTree(np.c_[CX, CZ])
 qa_p = os.path.join(TR, sid + '_qa.json')
 QA = json.load(open(qa_p)) if os.path.exists(qa_p) else {'buildings': [], 'side_roads': []}
-k = kn5.read(os.path.join(TR, sid, sid + '.kn5'), with_geo=True)
+k = kn5.read(os.path.join(TR, sid, sid + '.kn5'), with_geo='map')
 
 
 def walk(n):
@@ -146,13 +146,14 @@ def zone_check():
         ol = [np.array(b['outline']) for b in B]; n = np.array([len(q) for q in ol]); a = np.r_[0, np.cumsum(n)[:-1]]; Q = np.concatenate(ol); w = np.repeat(np.arange(len(B)), n)
         y0, yb = (np.array([b[c] for b in B]) for c in ('y0', 'ybase')); gy, kg = GO.top(Q[:, 0], Q[:, 1]); ok = kg >= 0
         lo, hi = np.minimum.reduceat(np.where(ok, gy, np.inf), a), np.maximum.reduceat(np.where(ok, gy, -np.inf), a); fin = np.isfinite(lo); gap, deep = y0 - lo, lo - yb
+        eav = np.array([np.percentile(gy[a[c]:a[c] + n[c]], 90) - b['yt'] if 'yt' in b and fin[c] and ok[a[c]:a[c] + n[c]].all() else -99 for c, b in enumerate(B)]); deep = np.where(eav > -1, np.maximum(deep, 0.31), deep)          # the uphill side is under the ground up to the roof
         fb = fin & (gap > 0.05); bu = fin & (deep > 0.3); floating, sunk, hill = fb.sum(), bu.sum(), (fin & (hi - yb > 1.0)).sum()
         pf = [(gap[c], 'osm %s gap %.2f m' % (B[c]['id'], gap[c]), ol[c][0]) for c in np.where(fb)[0]]; ps = [(deep[c], 'osm %s %.2f m' % (B[c]['id'], deep[c]), ol[c][0]) for c in np.where(bu)[0]]
         lab = lambda c: 'osm %s' % B[c]['id']; bot, top = y0[w] - 1.0, yb[w] + 2.5
     elif walls:                             # no outlines: the walls themselves, each triangle along its longest horizontal side
         W = np.concatenate(walls); e = np.roll(W, -1, 1) - W; j = np.argmax(np.hypot(e[..., 0], e[..., 2]), 1); r = np.arange(len(W)); f = np.linspace(0, 1, 9)[:, None, None]
         Q = (W[r, j] + e[r, j] * f)[..., [0, 2]].reshape(-1, 2); bot, top = np.tile(W[..., 1].min(1) - 0.4, 9), np.tile(W[..., 1].max(1), 9); lab = lambda c: 'walls'
-    out.append('buildings: %d checked, %d with a wall bottom above the ground (floating), %d sunk (base > 30 cm under the ground all round), %d cut into a slope' % (len(B), floating, sunk, hill) + ('' if B else '  [no outlines in %s_qa.json]' % sid))
+    out.append('buildings: %d checked, %d with a wall bottom above the ground (floating), %d sunk (base > 30 cm under the ground all round, or eaves less than 1 m out of the slope), %d cut into a slope' % (len(B), floating, sunk, hill) + ('' if B else '  [no outlines in %s_qa.json]' % sid))
     places += [('floating building', pf), ('buried building', ps)]; nh = 0; hs = []
     if B or walls:                          # walls on a road at their own height: a bridge above the roof or a road in a cutting do not count
         on = np.full(len(Q), -1)
@@ -249,10 +250,11 @@ for b in QA.get('buildings', []):
     if not ok.any(): continue
     gap = b['y0'] - gy[ok]
     if gap.max() > 0.05: floating.append((b['id'], float(gap.max()), ol[ok][int(np.argmax(gap))]))
-    if gy[ok].min() - b['ybase'] > 0.3: buried.append((b['id'], float(gy[ok].min() - b['ybase']), ol[0]))   # sunk all round
+    if 'yt' in b and b['yt'] - np.percentile(gy[ok], 90) < 1.0: buried.append((b['id'] + ' eaves in the slope', float(np.percentile(gy[ok], 90) - b['yt']), ol[0]))          # the uphill side is under the ground up to the roof
+    elif gy[ok].min() - b['ybase'] > 0.3: buried.append((b['id'], float(gy[ok].min() - b['ybase']), ol[0]))   # sunk all round
     if gy[ok].max() - b['ybase'] > 1.0: hill += 1            # one side cut into a slope (normal on a hillside)
     if 'y0_corners' in b and (b['y0_corners'] - gy[ok]).max() > 0.05: old_float += 1
-out.append('buildings: %d checked, %d with a wall bottom above the ground (floating), %d sunk (base > 30 cm under the ground all round), %d cut into a slope'
+out.append('buildings: %d checked, %d with a wall bottom above the ground (floating), %d sunk (base > 30 cm under the ground all round, or eaves less than 1 m out of the slope), %d cut into a slope'
            % (nb, len(floating), len(buried), hill) + ('  [corner-only base of the old builder: %d would float]' % old_float if nb else '  [no %s_qa.json]' % sid))
 
 # ---- details

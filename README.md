@@ -118,6 +118,8 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 |---|---|
 | `tools/stage_gui.py`, `tools/window.py` | the app: map, route and elevation preview, progress and stop, in its own window |
 | `tools/stage_data.py` | downloads OSM, TINITALY, horizon DEM, Sentinel-2, canopy heights |
+| `tools/access.py`, `tools/lidar.py` | regional data: small roads of Veneto, laser heights of Trentino |
+| `tools/scene3d.py`, `tools/share.py` | 3D preview before building; tracks as a short code |
 | `tools/build_track.py` | builds the track (kn5 + data + ai + ui) |
 | `tools/street.py` | signs, traffic lights, lamps, pylons (shapes and texture) |
 | `tools/race.py`, `tools/life.py`, `tools/props.py` | race equipment; people and car parks of the villages; their pictures and shapes, all drawn by code |
@@ -145,6 +147,8 @@ check the installer are in [Privacy, security and terms](https://andreadebortoli
 
 - OpenStreetMap © OpenStreetMap contributors, ODbL
 - TINITALY/01 DEM, INGV, CC BY 4.0
+- In Veneto, use of the buildings and small access roads: Regione del Veneto – L.R. n. 28/76 – Formazione della Carta Tecnica Regionale, [IODL 2.0](https://www.dati.gov.it/content/italian-open-data-license-v20)
+- In Trentino, ground heights at 1 m: LiDAR DTM PAT 2014/2018, Provincia autonoma di Trento – Servizio Geologico, CC BY 4.0
 - Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the
   European Union and ESA; all rights reserved
 - Sentinel-2 cloudless © EOX, CC BY-NC-SA 4.0 (non-commercial)

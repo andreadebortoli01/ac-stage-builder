@@ -9,15 +9,17 @@ import kn5
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
 
 
-def load_phys(path):
-    k = kn5.read(path, with_geo=True)
-    tris, kinds = [], []
+def load_phys(path, near):
+    """physics triangles with their middle within 40 m of these points (x, z), and their kind"""
+    k = kn5.read(path, with_geo='map')
+    from scipy.spatial import cKDTree
+    tris, kinds = [], []; kd = cKDTree(near)
     for n, W, d in kn5.walk(k['root']):
         if n['cls'] != 2: continue
         m = re.match(r'^(\d+)([A-Z]+)', n['name'])
         if not m: continue
         v = n['v']; P = (np.c_[v[:, :3], np.ones(len(v))] @ W)[:, :3]
-        t = P[n['idx'].reshape(-1, 3).astype(int)]
+        t = P[n['idx'].reshape(-1, 3).astype(int)]; t = t[kd.query(t[:, :, [0, 2]].mean(1), distance_upper_bound=40.0)[0] < 40]
         tris.append(t); kinds += [m.group(2)] * len(t)
     return np.concatenate(tris), np.array(kinds)
 
@@ -49,14 +51,11 @@ def first_hit(tris, kinds, grid, cell, x, z, y_from):
 
 def main(tid):
     T = os.path.join(ROOT, 'build', 'tracks', tid)
-    tris, kinds = load_phys(os.path.join(T, tid + '.kn5'))
     P = read_ai(os.path.join(T, 'ai', 'fast_lane.ai'))
+    tris, kinds = load_phys(os.path.join(T, tid + '.kn5'), P[:, [0, 2]])
     cell = 4.0; grid = {}
     lo = np.floor(tris[:, :, [0, 2]].min(1) / cell).astype(int); hi = np.floor(tris[:, :, [0, 2]].max(1) / cell).astype(int)
-    near = np.zeros(len(tris), bool)
-    from scipy.spatial import cKDTree
-    kd = cKDTree(P[:, [0, 2]]); d, _ = kd.query(tris[:, :, [0, 2]].mean(1)); near = d < 40
-    for ti in np.where(near)[0]:
+    for ti in range(len(tris)):
         for gx in range(lo[ti, 0], hi[ti, 0] + 1):
             for gz in range(lo[ti, 1], hi[ti, 1] + 1):
                 grid.setdefault((gx, gz), []).append(ti)
