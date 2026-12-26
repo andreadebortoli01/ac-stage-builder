@@ -4,8 +4,9 @@ usage: python tools/lighten.py <file.kn5> [out.kn5]          (build_track.py doe
 import sys, os, re, struct, mmap, numpy as np
 
 #      name                                        drawn up to (m, from its edge)      casts a shadow (None = as it was)
-RULES = ((r'GRASS_UNDER|SIDE_SKIRT', 350, 0), (r'HOUSE_\d', 1500, None), (r'VINES', 700, 0), (r'TREES', 2000, None), (r'TREETOPS', 1200, 0), (r'\d+(ROAD|DIRT|GRASS)', 0, 0), (r'GRASS_FILL|FAR_TERRAIN|COURSE_LINES', 0, 0))
+RULES = ((r'GRASS_UNDER|SIDE_SKIRT', 350, 0), (r'HOUSE_\d', 1500, None), (r'VINES', 700, 0), (r'CROPTOP', 1200, 0), (r'CROP', 700, None), (r'TREES', 2000, None), (r'TREETOPS', 1200, 0), (r'\d+(ROAD|DIRT|GRASS|PAVE_YARD)', 0, 0), (r'GRASS_FILL|FAR_TERRAIN|COURSE_LINES', 0, 0))
 CELL = 450.0; MAXV = 60000
+BIG = 6000          # pieces: over this it is a very large open world, and its ground, always all drawn, is joined in squares twice as wide
 
 
 def lighten(path, out=None, cell=CELL):
@@ -36,7 +37,7 @@ def lighten(path, out=None, cell=CELL):
         fl = b[p:p + 3]; skip(3); nv = i4(); V = np.frombuffer(b, '<f4', nv * 11, p).reshape(nv, 11); skip(nv * 44); ni = i4(); X = np.frombuffer(b, '<u2', ni, p); skip(ni * 2)
         mat, layer, li, lo, cx, cy, cz, r = struct.unpack_from('<ii6f', b, p); skip(32); ren = b[p]; skip(1)
         L.append((name, dict(act=act, fl=list(fl), V=V, X=X, mat=mat, layer=layer, li=li, lo=lo, c=(cx, cy, cz), r=r, ren=ren)))
-    assert p == len(b), 'something after the last node'; G = {}; O = []
+    assert p == len(b), 'something after the last node'; G = {}; O = []; wide = len(L) > BIG; plain = lambda name: wide and re.match(RULES[-2][0], name) or wide and re.match(RULES[-1][0], name)
     for name, m in L:
         if isinstance(m, dict) and m['ren']:
             for rx, far, sh in RULES:
@@ -46,7 +47,7 @@ def lighten(path, out=None, cell=CELL):
                     break
         base = re.sub(r'(_\d+)+$', '', name)
         if not isinstance(m, dict) or not m['ren'] or m['fl'][2] or 0 < m['lo'] < 400 or len(m['V']) > 20000 or m['r'] > 500 or name == base or 'AIFIX' in name: O.append([(name, m)]); continue
-        g = G.setdefault((base, m['mat'], m['layer'], m['act'], tuple(m['fl']), m.get('far'), m['lo'], int(m['c'][0] // cell), int(m['c'][2] // cell)), [])
+        u = 2 * cell if plain(name) else cell; g = G.setdefault((base, m['mat'], m['layer'], m['act'], tuple(m['fl']), m.get('far'), m['lo'], int(m['c'][0] // u), int(m['c'][2] // u)), [])
         if not g or sum(len(q['V']) for _, q in g[-1]) + len(m['V']) > MAXV: g.append([]); O.append(g[-1])
         g[-1].append((name, m))
     tmp = (out or path) + '.tmp'; f = open(tmp, 'wb', 1 << 20); f.write(b[:cnt_at] + struct.pack('<i', len(O)) + b[cnt_at + 4:first])

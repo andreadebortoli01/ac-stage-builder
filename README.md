@@ -45,7 +45,9 @@ Project page: https://andreadebortoli01.github.io/ac-stage-builder/ · Manual, i
 - Villages with a few people beside the roads and car parks with bays and parked cars (positions of the car parks from OSM; cars and
   people are placed by rule)
 - Race equipment, if you want it: chicanes, barriers, spectators, marshals, ambulance, public parking
-- A verified AI line, mini map, replay cameras, CSP config
+- A verified AI line, mini map, CSP config; replay cameras placed where they really see the road; a grid of up to 12 places, with the pits in a
+  car park or beside the road near the start when they fit there
+- Traffic on the two-lane roads, if you want it (`"traffic": true`), for the "Traffic" mode of Custom Shaders Patch
 - Cover picture: a photo of the finished 3D stage with name, length, climb, outline and height profile
 - Automatic quality reports (`build/tracks/<id>_report.txt`, `<id>_terrain_report.txt`, `<id>_roads_report.txt`, `<id>_profile.png`)
 
@@ -71,6 +73,10 @@ with terrain, houses and trees around them, outside the timed course).
 
 `guardrails` says where they go: `"auto"` (default: OSM positions, estimated only where the area has none mapped), `"osm"` (only
 the mapped ones), `"off"`, or your own list of `[side, from km, to km]`, e.g. `[["R", 1.20, 1.45], ["L", 3.0, 3.2]]`.
+
+`fences` is about the fences, garden walls, hedges and gates of the houses: `"auto"` (default: the mapped ones, from the regional map in
+Veneto and from OSM elsewhere; in a stage, not in an open world, also a plausible one in front of the houses close to a residential road
+where nothing is mapped), `"all"` (the same in an open world too), `"known"` (only the mapped ones), `"off"`.
 
 ### Race equipment
 
@@ -101,7 +107,13 @@ Nothing solid stands on the asphalt except a chicane, and the AI line is bent th
 bridge or less than 100 m from the start or the finish is moved up to 80 m along the road, or left out: the log says so. Spectators are never
 put on the outside of a bend.
 
-`"people": false` and `"car_parks": false` turn off the people of the villages and the parked cars.
+`"people": false` and `"car_parks": false` turn off the people of the villages and the parked cars. `"fields": false` and `"yards": false` do the same for the crops and
+for the paved yards, `"small_roads": false` for the small roads of the regional map, `"laser": false` for the laser heights.
+
+`"traffic": true` (off unless you write it) adds `data/traffic.json`: lanes on the right-hand side, one-way streets, speed limits (`maxspeed`, or by class
+of road) and junctions, for the "Traffic" mode that Custom Shaders Patch has in the list of the game modes. It works offline only; the cars are those of the traffic
+tool of CSP, which downloads them the first time. Only roads where two cars can pass get traffic, and dead ends do not. It also turns on the extended
+physics of CSP for the track (`surfaces.ini`): everybody in an online session needs the same version of the track. With a chicane on the course there is no traffic.
 
 Open-world zones: `"type": "zone"` with a `center` and `size_m` (side of the square, in metres), and an optional `start` ([lat, lon], moved to the nearest straight place of the main road), builds every drivable road of the
 square with terrain, houses and trees; the car starts at the centre, there is no start or finish, and an invisible wall closes the
@@ -128,6 +140,9 @@ the nearby village and winter mountains (`tools/build_ice.py`; example `stages/l
 | `tools/road_profile.py` | adaptive road width and line layout |
 | `tools/road_network.py` | joins the OSM roads into a network, solves their heights together, cuts and welds the junctions |
 | `tools/check_roads.py`, `tools/rays.py` | drives every road of the finished model with rays: interruptions, steps, sharp crests |
+| `tools/cameras.py`, `tools/grid.py`, `tools/scene.py` | replay cameras, grid and pits, chosen on the finished geometry with rays |
+| `tools/traffic.py` | lanes and intersections for the traffic mode of CSP |
+| `tools/check_race.py` | grid, pits, timing gates, what every replay camera sees, lanes of the traffic (`build/tracks/<id>_race_report.txt`) |
 | `tools/check_terrain.py` | holes, spikes, ground over the asphalt, floating or sunk houses |
 | `tools/cover.py` | cover picture (`--shots N` also saves N plain photos of the stage) |
 | `tools/validate_ai.py` | replays AC's AI-spline rays: if a point is not over asphalt the AI line is dropped (avoids the AC crash) |
@@ -147,7 +162,7 @@ check the installer are in [Privacy, security and terms](https://andreadebortoli
 
 - OpenStreetMap © OpenStreetMap contributors, ODbL
 - TINITALY/01 DEM, INGV, CC BY 4.0
-- In Veneto, use of the buildings and small access roads: Regione del Veneto – L.R. n. 28/76 – Formazione della Carta Tecnica Regionale, [IODL 2.0](https://www.dati.gov.it/content/italian-open-data-license-v20)
+- In Veneto, use of the buildings, small access roads, fences, limits of the crops and land cover 2021: Regione del Veneto – L.R. n. 28/76 – Formazione della Carta Tecnica Regionale, and Banca Dati della Copertura del Suolo, [IODL 2.0](https://www.dati.gov.it/content/italian-open-data-license-v20)
 - In Trentino, ground heights at 1 m: LiDAR DTM PAT 2014/2018, Provincia autonoma di Trento – Servizio Geologico, CC BY 4.0
 - Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the
   European Union and ESA; all rights reserved

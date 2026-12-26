@@ -3,17 +3,18 @@ Builds Assetto Corsa tracks from real Italian roads.
 - **Special stage**: pick start, finish and any stops in between. Yellow arrows and the mini map show the way, the streets around it can be driven too.
 - **Open world**: pick one point and a size from 2 to 4 km. Every drivable road of the square, go where you like.
 
-**New in 1.4.0**
+**New in 1.5.0**
 
-- 3D preview: look at the route on its ground before you build it. Houses and side roads appear in it once the map data of that track have been downloaded.
-- Share a track as a short code, or as a small `.acsb` file. Whoever receives it builds the same route on their own PC.
-- Veneto: the regional map tells homes from sheds, and adds lanes, farm tracks and drives that OpenStreetMap does not have.
-- Trentino: ground heights at 1 m along the route, from the laser survey of the Province.
-- Side roads that rolled over beside a more important road, or ended in the air on a slope, are fixed. A few edges can still stand slightly above the ground.
-- Houses on a slope are no longer partly buried on the uphill side.
-- Large zones need less memory to build and draw less scenery far from the roads.
+- Fields with their crops: maize, wheat, stubble, soy, ploughed land, hay with its bales, orchards, olives and vines. In Veneto they follow the parcels of the regional map.
+- Concrete and asphalt yards around sheds, factories, petrol stations and car parks. You can drive on them.
+- Fences, walls, hedges and gates in front of houses. Closed gates are solid; they only stand on private drives.
+- Bridges have beams, piers and abutments underneath, or a stone arch when they are short.
+- Replay cameras placed again: none inside a wall or a tree, and the car stays in view.
+- A grid of 12 places, with pits beside the road where there is room.
+- Very large open worlds have about a third fewer pieces to draw.
+- Traffic, only if you write `"traffic": true` in the stage file. It uses the Traffic mode of Custom Shaders Patch, is offline only, and has not been tried in the game yet.
 
-The regional map of Veneto was drawn some twenty years ago, so a few lanes may have changed since. Outside these two regions the data are the same as before.
+Tracks are about 5 to 10% larger than before. Fields, yards and fences can be turned off in the stage file: see the README.
 
 Tracks already built stay as they are: build them again to get the changes.
 

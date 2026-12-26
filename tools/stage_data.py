@@ -7,7 +7,7 @@ import numpy as np, requests
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WORK as ROOT
-UA = {'User-Agent': 'ACStageBuilder/1.4.0'}          # the services ask for a name of its own
+UA = {'User-Agent': 'ACStageBuilder/1.5.0'}          # the services ask for a name of its own
 
 
 _NET = threading.local()
@@ -165,6 +165,21 @@ def fetch_access(D, bb):
     import access
     try: access.fetch(D, bb, os.path.join(ROOT, 'data', 'ctr_veneto'), net_get, UA)
     except (requests.RequestException, ValueError, KeyError, OSError, IndexError, TypeError) as e: print('small roads: the regional map does not answer (%s); going on without them' % str(e)[:80])
+
+
+def fetch_fences(D, bb):
+    """fences.json: fences, walls and hedges of the regional map (Veneto only) and the gates mapped in OpenStreetMap, see fences.py"""
+    import fences
+    try: fences.fetch(D, bb, os.path.join(ROOT, 'data', 'ctr_veneto'), net_get, UA, overpass, not (bb[1] < VENETO[0] or bb[0] > VENETO[1] or bb[3] < VENETO[2] or bb[2] > VENETO[3]))
+    except (requests.RequestException, ValueError, KeyError, OSError, IndexError, TypeError) as e: print('fences: the regional map does not answer (%s); going on without them' % str(e)[:80])
+
+
+def fetch_land(D, bb):
+    """land.json: fields, limits of the crops, yards (Veneto only, see land.py)"""
+    if bb[1] < VENETO[0] or bb[0] > VENETO[1] or bb[3] < VENETO[2] or bb[2] > VENETO[3]: return
+    import land
+    try: land.fetch(D, bb, os.path.join(ROOT, 'data', 'ctr_veneto'), net_get, UA)
+    except (requests.RequestException, ValueError, KeyError, OSError, IndexError, TypeError) as e: print('fields and yards: the regional map does not answer (%s); going on with OpenStreetMap' % str(e)[:80])
 
 
 def fetch_tinitaly(D, bb):
@@ -375,7 +390,7 @@ def main(cfg_path):
             for j in [ex.submit(f, *a) for f, *a in jobs]: j.result()
     together((fetch_osm, D, meta['dem_bbox']), (fetch_tinitaly, D, meta['dem_bbox']), (fetch_far, D, meta['origin']),
              *([(fetch_canopy, D, meta['dem_bbox'])] if cfg.get('type') != 'ice' else []))
-    if cfg.get('type') != 'ice': fetch_osm_extra(D, meta['dem_bbox']); fetch_osm_parking(D, meta['dem_bbox']); fetch_uses(D, meta['dem_bbox']); fetch_access(D, meta['dem_bbox'])
+    if cfg.get('type') != 'ice': fetch_osm_extra(D, meta['dem_bbox']); fetch_osm_parking(D, meta['dem_bbox']); fetch_uses(D, meta['dem_bbox']); fetch_access(D, meta['dem_bbox']); fetch_land(D, meta['dem_bbox']); fetch_fences(D, meta['dem_bbox'])
     if cfg.get('type') != 'ice': fetch_laser(D, cfg)
     fetch_s2(D)
     if cfg.get('type') != 'ice': fetch_far_photo(D)

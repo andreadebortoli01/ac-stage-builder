@@ -22,7 +22,7 @@ ASSETS = {            # slot -> ambientCG asset id (all CC0)
     'concrete': 'Concrete034',
 }
 CACHE = os.path.join(WORK, 'data', 'textures')
-UA = {'User-Agent': 'ACStageBuilder/1.4.0'}
+UA = {'User-Agent': 'ACStageBuilder/1.5.0'}
 _mem = {}
 
 
