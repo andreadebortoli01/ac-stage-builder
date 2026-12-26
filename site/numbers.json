@@ -2562,7 +2562,7 @@
 },
 "hero": {
 "origin": "render",
-"km": 2.98
+"km": 1.2
 },
 "compare": {
 "origin": "render",
@@ -2570,7 +2570,7 @@
 },
 "cevo_1": {
 "origin": "render",
-"km": 1.38
+"km": 1.4
 },
 "cevo_2": {
 "origin": "render",
@@ -2578,11 +2578,11 @@
 },
 "cevo_3": {
 "origin": "render",
-"km": 4.83
+"km": 4.6
 },
 "cevo_4": {
 "origin": "render",
-"km": 6.0
+"km": 6.2
 },
 "zone": {
 "origin": "render",
@@ -2590,51 +2590,51 @@
 },
 "falcade_1": {
 "origin": "render",
-"km": 1.03
+"km": 0.3
 },
 "falcade_2": {
 "origin": "render",
-"km": 3.83
+"km": 1.8
 },
 "falcade_3": {
 "origin": "render",
-"km": 6.48
+"km": 6.3
 },
 "falcade_4": {
 "origin": "render",
-"km": 9.3
+"km": 6.8
 },
 "mostaccin_1": {
 "origin": "render",
-"km": 1.23
+"km": 0.2
 },
 "mostaccin_2": {
 "origin": "render",
-"km": 3.63
+"km": 2.2
 },
 "mostaccin_3": {
 "origin": "render",
-"km": 4.73
+"km": 3.8
 },
 "mostaccin_4": {
 "origin": "render",
-"km": 5.38
+"km": 5.4
 },
 "povo_1": {
 "origin": "render",
-"km": 0.33
+"km": 1.0
 },
 "povo_2": {
 "origin": "render",
-"km": 1.02
+"km": 2.0
 },
 "povo_3": {
 "origin": "render",
-"km": 2.58
+"km": 2.4
 },
 "povo_4": {
 "origin": "render",
-"km": 3.28
+"km": 2.58
 }
 }
 }
